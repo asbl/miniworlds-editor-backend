@@ -28,6 +28,9 @@ class Settings:
     max_request_bytes: int = 64 * 1024 * 1024
     frontend_origins: str = "https://editor.opencoding.de"
     code_readonly_days: int = 365
+    api_key_max_days: int = 90  # längste Laufzeit eines Lehrer-API-Schlüssels
+    api_key_retention_days: int = 30  # wie lange abgelaufene Schlüssel sichtbar bleiben
+    api_key_rate_per_minute: int = 120  # Anfragen je Schlüssel und Minute
 
     def validate(self) -> None:
         from urllib.parse import urlsplit
@@ -37,6 +40,12 @@ class Settings:
             raise ValueError("EDITOR_URL muss eine HTTPS-Adresse (lokal auch HTTP) ohne Zugangsdaten sein.")
         if self.code_readonly_days < 1:
             raise ValueError("CODE_READONLY_DAYS muss mindestens 1 sein.")
+        if self.api_key_max_days < 1:
+            raise ValueError("API_KEY_MAX_DAYS muss mindestens 1 sein.")
+        if self.api_key_retention_days < 1:
+            raise ValueError("API_KEY_RETENTION_DAYS muss mindestens 1 sein.")
+        if self.api_key_rate_per_minute < 1:
+            raise ValueError("API_KEY_RATE_PER_MINUTE muss mindestens 1 sein.")
         if not self.secret_key.strip():
             raise ValueError("SECRET_KEY fehlt. Einen dauerhaften Schlüssel konfigurieren und mit den Sicherungen aufbewahren.")
         for name in ("audit_retention_days", "history_max_bytes", "submission_max_versions", "submission_max_bytes", "max_request_bytes"):
@@ -72,6 +81,9 @@ def load_settings() -> Settings:
         max_request_bytes=int(os.environ.get("MAX_REQUEST_BYTES", str(64 * 1024 * 1024))),
         frontend_origins=os.environ.get("FRONTEND_ORIGINS", "https://editor.opencoding.de"),
         code_readonly_days=int(os.environ.get("CODE_READONLY_DAYS", "365")),
+        api_key_max_days=int(os.environ.get("API_KEY_MAX_DAYS", "90")),
+        api_key_retention_days=int(os.environ.get("API_KEY_RETENTION_DAYS", "30")),
+        api_key_rate_per_minute=int(os.environ.get("API_KEY_RATE_PER_MINUTE", "120")),
     )
     settings.validate()
     return settings

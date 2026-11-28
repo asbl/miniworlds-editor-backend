@@ -30,8 +30,30 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     sessions: Mapped[list["Session"]] = relationship(cascade="all, delete-orphan")
+    api_keys: Mapped[list["ApiKey"]] = relationship(cascade="all, delete-orphan")
     projects: Mapped[list["Project"]] = relationship(cascade="all, delete-orphan")
     tasks: Mapped[list["Task"]] = relationship(cascade="all, delete-orphan")
+
+
+class ApiKey(Base):
+    """Befristeter Schlüssel einer Lehrkraft für externe Werkzeuge (z. B. eine KI).
+
+    Der Klartext wird nur beim Erzeugen ausgegeben; gespeichert ist der Hash.
+    """
+
+    __tablename__ = "api_keys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    prefix: Mapped[str] = mapped_column(String(32))  # Kurzform zur Wiedererkennung in der Liste
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    scopes: Mapped[str] = mapped_column(Text, default="")  # kommaseparierte Rechtebereiche
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    def scope_set(self) -> set[str]:
+        return {part for part in (self.scopes or "").split(",") if part}
 
 
 class Session(Base):

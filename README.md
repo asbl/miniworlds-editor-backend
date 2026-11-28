@@ -47,6 +47,38 @@ the admin creates a one-time code (valid 24 hours) which is redeemed at `/teache
 Git remotes (push/pull) have been removed. Starting this release drops the stored remote tokens;
 the backup taken by the rollout still contains them.
 
+## API keys for AI tools
+
+Teachers create a key in the *KI-Zugang* tab of their dashboard: a label, the scopes it may
+use, and an expiry date (required, at most `API_KEY_MAX_DAYS`, 90 days by default). The key is
+shown once and can be revoked at any time. Managing keys, changing the password and the own
+data export always stay with the signed-in browser session — a key can never create another key.
+
+Scopes: `read` (projects, courses, tasks, submissions, downloads), `codes` (read the pupils'
+access codes in plain text — each code opens one pupil project), `projects` (create, change,
+delete courses, projects, templates and codes), `tasks` (tasks, assignments and reviews),
+`shares` (publication and gallery). A call without the matching scope is refused, and endpoints
+without an assigned scope (for example `/api/teacher/export`) stay closed to keys. Bulk exports
+of all access codes (`projects.xlsx`, `projects.csv`) are only available in the signed-in session.
+Tools do not need compatibility headers; the key alone is enough.
+
+Tools send the key in the `Authorization` header:
+
+```sh
+curl -H "Authorization: Bearer mwkey_…" -H "Content-Type: application/json" \
+  -d '{"count":5,"course_id":3}' https://backend.editor.opencoding.de/api/teacher/projects
+```
+
+Every action appears in the teacher's own audit trail (`api_key_created`, `api_key_revoked`) and
+carries the key's number, so tool actions stay distinguishable from human ones. Keys are hashed
+with the server secret, so a database dump alone cannot verify a guessed key, and each key is
+limited to `API_KEY_RATE_PER_MINUTE` requests (120 per minute) for its own protection.
+
+Admins see how many keys a teacher account has and can revoke all of them at once from the
+teacher list — useful if a key leaked. Deleting a teacher account removes its keys with it.
+Expired keys stay in the list marked *abgelaufen* for `API_KEY_RETENTION_DAYS` (30 days) so the
+teacher can see what ran out; the maintenance job then deletes them (`api_keys_purged`).
+
 ## Compatibility and updates
 
 `GET /api/compatibility` reports API ranges, required frontend capabilities and the built revision.

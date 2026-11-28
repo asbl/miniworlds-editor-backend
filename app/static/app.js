@@ -69,6 +69,8 @@
     task_published:"Aufgabe veröffentlicht", task_unpublished:"Aufgabe zurückgezogen", public_task_copied:"Aufgabe kopiert", public_task_hidden:"Aufgabe verborgen", public_task_unhidden:"Aufgabe eingeblendet",
     submission_reopened:"Abgabe wieder geöffnet", submission_reviewed:"Abgabestatus geändert", share_requested:"Freigabe beantragt", share_approved:"Veröffentlichung freigegeben", share_rejected:"Freigabe abgelehnt", share_revoked:"Freigabe widerrufen",
     password_changed:"Passwort geändert", password_reset_issued:"Passwort-Code erzeugt", password_reset:"Passwort zurückgesetzt",
+    api_key_created:"API-Schlüssel erstellt", api_key_revoked:"API-Schlüssel widerrufen",
+    api_keys_purged:"Abgelaufene API-Schlüssel entfernt",
     git_remote_set:"Git-Verbindung gespeichert", git_remote_removed:"Git-Verbindung entfernt", git_push:"Git-Änderungen übertragen", git_pull:"Git-Änderungen geladen", git_restore:"Version wiederhergestellt", git_history_deleted:"Versionsverlauf gelöscht", git_commit_failed:"Version konnte nicht gespeichert werden",
     retention_deleted:"Projekt nach Aufbewahrungsfrist gelöscht", retention_read_only:"Projekt nach Aufbewahrungsfrist gesperrt"
   };
@@ -241,7 +243,7 @@
       tb.innerHTML = "";
       (res.data.teachers || []).forEach(function (t) {
         const tr = document.createElement("tr");
-        tr.innerHTML = "<td>" + esc(t.email) + "</td><td>" + esc(t.school || "—") + "</td><td>" + t.projects + "</td><td>" + (t.disabled ? "gesperrt" : "aktiv") + "</td>";
+        tr.innerHTML = "<td>" + esc(t.email) + "</td><td>" + esc(t.school || "—") + "</td><td>" + t.projects + "</td><td>" + (t.disabled ? "gesperrt" : "aktiv") + "</td><td>" + (t.api_keys || 0) + "</td>";
         const td = document.createElement("td");
         const b = document.createElement("button");
         b.className = t.disabled ? "secondary" : "danger";
@@ -263,10 +265,25 @@
           });
           td.appendChild(reset);
         }
+        if (t.api_keys) {
+          const revoke = document.createElement("button");
+          revoke.className = "danger";
+          revoke.textContent = "API-Schlüssel widerrufen";
+          adminOn(revoke, "click", async function () {
+            const keys = await apiJson("/api/admin/teachers/" + t.id + "/api-keys");
+            const lines = (keys.data.keys || []).map(k => "· " + k.name + " (" + k.prefix + "…, " + k.scopes.join(", ") + ", bis " + fmtTs(k.expires_at) + ")").join("\n");
+            if (!confirm("Alle " + t.api_keys + " API-Schlüssel von " + t.email + " widerrufen? Sie gelten ab sofort nicht mehr.\n\n" + lines)) return;
+            const res = await apiJson("/api/admin/teachers/" + t.id + "/api-keys", { method: "DELETE" });
+            el("app-status").classList.remove("error");
+            el("app-status").textContent = (res.data.revoked || 0) + " Schlüssel widerrufen.";
+            await loadTeachers();
+          });
+          td.appendChild(revoke);
+        }
         tr.appendChild(td);
         tb.appendChild(tr);
       });
-      if (!(res.data.teachers || []).length) tb.innerHTML='<tr><td colspan="5" class="empty-row">Keine Lehrerzugänge.</td></tr>';
+      if (!(res.data.teachers || []).length) tb.innerHTML='<tr><td colspan="6" class="empty-row">Keine Lehrerzugänge.</td></tr>';
     }
     async function loadPublicTasks() {
       const res = await apiJson("/api/admin/public-tasks");

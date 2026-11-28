@@ -14,9 +14,8 @@ META_KEYS = {
     "version", "done", "read_only", "quota_bytes", "year", "count",
     "projects_set_read_only", "declaration_version", "has_token", "public_task",
     "new_task", "teacher_quota_cap", "student_default_quota",
-    "is_template_for_new_projects", "commit", "reason",
+    "is_template_for_new_projects", "commit", "reason", "scopes", "key",
 }
-
 
 def audit_meta(meta: dict | None) -> dict:
     return {key: value for key, value in (meta or {}).items() if key in META_KEYS}
@@ -38,8 +37,13 @@ def log_audit(
     else:
         # Insbesondere keine IP-Adressen öffentlicher Meldungen speichern.
         actor_ref = ""
+    # Handlungen mit einem Schlüssel sind im Protokoll als Werkzeug erkennbar.
+    meta = audit_meta(meta)
+    key_id = db.info.get("api_key_id")
+    if key_id is not None:
+        meta["key"] = key_id
     db.add(AuditLog(teacher_id=teacher_id, actor_type=actor_type, actor_ref=actor_ref,
-                    action=action, target=str(target), meta=audit_meta(meta)))
+                    action=action, target=str(target), meta=meta))
     db.flush()
 
 

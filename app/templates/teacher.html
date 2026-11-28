@@ -8,6 +8,7 @@
   <button data-tab="projects" class="tab active">Projekte</button>
   <button data-tab="tasks" class="tab">Aufgaben</button>
   <button data-tab="shares" class="tab">Freigaben</button>
+  <button data-tab="keys" class="tab">KI-Zugang</button>
   <button data-tab="audit" class="tab">Protokoll</button>
 </nav>
 <section id="tab-projects" class="tab-panel">
@@ -78,6 +79,24 @@
   </details>
 </section>
 <section id="tab-shares" class="tab-panel hidden"><h3>Freigaben</h3><div id="share-list"></div></section>
+<section id="tab-keys" class="tab-panel hidden">
+  <h3>API-Schlüssel für KI-Werkzeuge</h3>
+  <p class="muted">Ein Schlüssel handelt im Namen dieses Lehrerzugangs, aber nur in den ausgewählten Bereichen und nur bis zum Ablaufdatum. Er wird einmalig angezeigt und kann jederzeit widerrufen werden. Passwort, Schlüsselverwaltung und die eigene Datenauskunft bleiben dem angemeldeten Konto vorbehalten. Schlüssel gehören nur in das Werkzeug, für das sie erzeugt wurden — nie in den Browser, in Skripte auf Webseiten oder in geteilte Dateien.</p>
+  <form id="apikey-form" class="filter-bar">
+    <label>Bezeichnung <input name="name" required maxlength="120" placeholder="z. B. Beispiele 7a"></label>
+    <label>Gültig bis <input name="expires_at" type="date" required></label>
+    <fieldset id="apikey-scopes" class="panel"><legend>Rechtebereiche</legend></fieldset>
+    <button>Schlüssel erstellen</button>
+  </form>
+  <p class="muted" id="apikey-max-hint" role="status"></p>
+  <p id="apikey-result" class="code-box hidden"></p>
+  <h4>Vorhandene Schlüssel</h4>
+  <div id="apikey-list"></div>
+  <details class="panel"><summary>Anfrage eines Werkzeugs</summary>
+    <pre id="apikey-example" class="code-box"></pre>
+    <p class="muted">Erlaubt sind nur die Endpunkte der Bereiche oben; der Schlüssel gilt für genau diesen Lehrerzugang. Ohne Ablaufdatum ist kein Schlüssel möglich.</p>
+  </details>
+</section>
 <section id="tab-audit" class="tab-panel hidden"><h3>Protokoll</h3><ul id="audit-list" class="audit"></ul></section>
 {% include "password_form.html" %}
 {% endblock %}
