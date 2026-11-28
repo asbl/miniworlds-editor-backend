@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..api_keys import api_key_view
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, require_admin, require_csrf
-from ..models import AuditLog, MediaAsset, PasswordReset, Project, Save, Session as DbSession, Submission, SubmissionVersion, TaskAssignment, TeacherInvite, User, utcnow
+from ..models import ApiKey, AuditLog, MediaAsset, PasswordReset, Project, Save, Session as DbSession, Submission, SubmissionVersion, TaskAssignment, TeacherInvite, User, aware, utcnow
 from ..security import gen_code, hash_code
 from ..services import serialize_project
 from ..yearly import get_setting, set_setting
@@ -122,6 +123,7 @@ def list_teachers(db: Session = Depends(get_db)):
                 "disabled": u.disabled,
                 "created_at": u.created_at.isoformat(),
                 "projects": db.query(Project).filter_by(teacher_id=u.id).count(),
+                "api_keys": db.query(ApiKey).filter_by(user_id=u.id).count(),
             }
             for u in rows
         ]
@@ -159,6 +161,28 @@ def create_reset_code(teacher_id: int, admin: User = Depends(require_admin), db:
     log_audit(db, "admin", f"user:{admin.id}", "password_reset_issued", target=f"user:{teacher.id}", teacher_id=teacher.id)
     db.commit()
     return {"code": code, "expires_at": expires_at.isoformat()}
+
+
+@router.get("/teachers/{teacher_id}/api-keys")
+def list_teacher_keys(teacher_id: int, db: Session = Depends(get_db)):
+    teacher = db.query(User).filter_by(id=teacher_id, role="teacher").first()
+    if not teacher:
+        raise HTTPException(404, "Lehrer nicht gefunden")
+    now = utcnow()
+    rows = db.query(ApiKey).filter_by(user_id=teacher.id).order_by(ApiKey.id.desc()).all()
+    return {"keys": [api_key_view(row, now) for row in rows]}
+
+
+@router.delete("/teachers/{teacher_id}/api-keys")
+def revoke_teacher_keys(teacher_id: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Notwiderruf: alle Schlüssel eines Lehrerzugangs gelten ab sofort nicht mehr."""
+    teacher = db.query(User).filter_by(id=teacher_id, role="teacher").first()
+    if not teacher:
+        raise HTTPException(404, "Lehrer nicht gefunden")
+    count = db.query(ApiKey).filter_by(user_id=teacher.id).delete(synchronize_session=False)
+    log_audit(db, "admin", f"user:{admin.id}", "api_key_revoked", target=f"user:{teacher.id}", meta={"count": count})
+    db.commit()
+    return {"ok": True, "revoked": count}
 
 
 @router.delete("/teachers/{teacher_id}")

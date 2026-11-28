@@ -19,7 +19,7 @@ from .maintenance import run_maintenance
 from .locking import async_write_lock, storage_lock
 from .services import cleanup_orphan_snapshots
 from .request_limits import buffer_request
-from .routes import admin_api, auth_api, gallery_api, pages, play_api, player_api, share_api, teacher_api
+from .routes import admin_api, api_key_api, auth_api, gallery_api, pages, play_api, player_api, share_api, teacher_api
 from .security import RateLimiter, decrypt_code, encryption_key_check, hash_password
 from .yearly import get_setting, set_setting
 
@@ -124,6 +124,7 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
     app.include_router(auth_api.router)
     app.include_router(admin_api.router)
     app.include_router(teacher_api.router)
+    app.include_router(api_key_api.router)
     app.include_router(play_api.router)
     app.include_router(share_api.router)
     app.include_router(share_api.teacher_router)

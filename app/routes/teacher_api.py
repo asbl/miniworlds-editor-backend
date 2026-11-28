@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,7 @@ from ..projects import assign_templates, copy_project_content, new_project, owne
 from ..task_data import checkbox_answers
 from ..audit import log_audit
 from ..config import Settings
-from ..deps import get_db, get_settings, require_csrf, require_teacher
+from ..deps import current_api_key, get_current_user, get_db, get_settings, require_csrf, require_teacher
 from ..models import (
     AuditLog,
     Course,
@@ -74,8 +74,14 @@ def _owned_submission(db: Session, teacher: User, sid: int) -> Submission:
 # ---------- Projekte / Codes ----------
 
 @router.get("/me")
-def me(teacher: User = Depends(require_teacher)):
-    return {"id": teacher.id, "email": teacher.email, "school": teacher.school, "role": teacher.role}
+def me(request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    # Ein Werkzeug sieht hier, womit es angemeldet ist und was sein Schlüssel darf.
+    # Adresse und Schule bleiben außen vor: sie sind für ein Werkzeug nicht nötig.
+    key = current_api_key(request, db) if get_current_user(request, db) is None else None
+    if key is not None:
+        return {"id": teacher.id, "role": teacher.role, "access": "key", "scopes": sorted(key.scope_set())}
+    return {"id": teacher.id, "email": teacher.email, "school": teacher.school, "role": teacher.role,
+            "access": "session", "scopes": []}
 
 
 class ProjectCreateIn(BaseModel):
