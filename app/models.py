@@ -276,6 +276,42 @@ class PublicTask(Base):
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class GalleryEntry(Base):
+    """Sichtbarer Eintrag der öffentlichen Galerie (gallery.miniworlds.opencoding.de).
+
+    Quelle ist entweder ein eingefrorener Snapshot (Schüler-Freigabe oder Lehrer-Projekt,
+    ``source_type="snapshot"``) oder ein GitHub-Beispiel (``source_type="github"``), das
+    als Link (``mode="link"``) oder importiert und eingefroren (``mode="import"``) vorliegt.
+    """
+
+    __tablename__ = "gallery_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(64), default="", index=True)
+    tags: Mapped[str] = mapped_column(String(255), default="")  # kommagetrennt
+    source_type: Mapped[str] = mapped_column(String(16))  # snapshot | github
+    mode: Mapped[str] = mapped_column(String(8), default="import")  # github: import | link
+    snapshot_id: Mapped[int | None] = mapped_column(ForeignKey("snapshots.id", ondelete="SET NULL"), index=True)
+    import_project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    repo_url: Mapped[str | None] = mapped_column(String(255))
+    repo_path: Mapped[str | None] = mapped_column(String(255))
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
+    files_manifest: Mapped[str] = mapped_column(Text, default="")  # JSON: Pfad -> sha256
+    author_alias: Mapped[str] = mapped_column(String(128), default="")
+    license: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(16), default="published")  # published | hidden
+    featured: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    cover: Mapped[bytes | None] = mapped_column(LargeBinary)  # manuell hochgeladenes Cover
+    cover_mime: Mapped[str] = mapped_column(String(64), default="")
+    cover_asset_id: Mapped[int | None] = mapped_column(Integer)  # erstes Bild des Snapshots (automatisch)
+    published_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(primary_key=True)

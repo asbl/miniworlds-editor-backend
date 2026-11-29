@@ -8,6 +8,7 @@
   <button data-tab="projects" class="tab active">Projekte</button>
   <button data-tab="tasks" class="tab">Aufgaben</button>
   <button data-tab="shares" class="tab">Freigaben</button>
+  <button data-tab="gallery" class="tab">Galerie</button>
   <button data-tab="keys" class="tab">KI-Zugang</button>
   <button data-tab="audit" class="tab">Protokoll</button>
 </nav>
@@ -95,6 +96,30 @@
   </details>
 </section>
 <section id="tab-shares" class="tab-panel hidden"><h3>Freigaben</h3><div id="share-list"></div></section>
+<section id="tab-gallery" class="tab-panel hidden">
+  <h3>Galerie-Beiträge</h3>
+  <p class="muted">Beispiele in der öffentlichen Galerie (gallery.miniworlds.opencoding.de) veröffentlichen: aus dem GitHub-Katalog, per eigener Repo-Adresse oder als Verlinkung. Schüler-Freigaben nimmst du im Tab „Freigaben“ in die Galerie auf.</p>
+  <details class="panel"><summary>Aus dem GitHub-Katalog hinzufügen</summary>
+    <button id="gallery-catalog-load" type="button" class="secondary">Katalog laden</button>
+    <div id="gallery-catalog"></div>
+  </details>
+  <details class="panel"><summary>Eigenes GitHub-Repository hinzufügen</summary>
+    <form id="gallery-create-form" class="filter-bar">
+      <label>Modus <select name="mode"><option value="import">Importieren (im Player spielbar)</option><option value="link">Nur verlinken</option></select></label>
+      <label>Repo-Adresse <input name="repo_url" placeholder="https://github.com/asbl/miniworlds-ex-…" required size="40"></label>
+      <label>Unterordner (optional) <input name="repo_path" placeholder="z. B. examples/classes_first/flappy" size="30"></label>
+      <label>Commit (optional) <input name="commit_sha" size="20"></label>
+      <label>Slug (optional) <input name="slug" maxlength="60"></label>
+      <label>Titel <input name="title" maxlength="200"></label>
+      <label>Kategorie <input name="category" maxlength="64" placeholder="z. B. classes_first"></label>
+      <label>Autor-Alias <input name="author_alias" maxlength="128"></label>
+      <label>Lizenz <input name="license" maxlength="64" placeholder="automatisch aus dem Repo"></label>
+      <button>Hinzufügen</button>
+    </form>
+  </details>
+  <div class="filter-bar"><button id="gallery-refresh" type="button" class="secondary">Aktualisieren</button><span id="gallery-status" role="status"></span></div>
+  <div id="gallery-entries"></div>
+</section>
 <section id="tab-keys" class="tab-panel hidden">
   <h3>API-Schlüssel für KI-Werkzeuge</h3>
   <p class="muted">Ein Schlüssel handelt im Namen dieses Lehrerzugangs, aber nur in den ausgewählten Bereichen und nur bis zum Ablaufdatum. Er wird einmalig angezeigt und kann jederzeit widerrufen werden. Passwort, Schlüsselverwaltung und die eigene Datenauskunft bleiben dem angemeldeten Konto vorbehalten. Schlüssel gehören nur in das Werkzeug, für das sie erzeugt wurden — nie in den Browser, in Skripte auf Webseiten oder in geteilte Dateien.</p>

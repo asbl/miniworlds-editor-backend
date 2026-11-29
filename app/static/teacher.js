@@ -7,7 +7,7 @@
     event?.preventDefault();
     try { await fn(event); } catch (error) { status(error.message); $("dashboard-status").classList.add("error"); }
   };
-  let courses = [], projects = [], tasks = [], shares = [], myPublic = [];
+  let courses = [], projects = [], tasks = [], shares = [], myPublic = [], galleryEntries = [];
   let codeDefaultsLoaded = false;
   const nameMap = new Map(), workspaceNames = new Map();
   const fmtDate = value => value ? new Date(value).toLocaleString("de-DE") : "—";
@@ -42,8 +42,8 @@
     }
   }
   async function refresh() {
-    const result = await Promise.all([api("/api/teacher/courses"), api("/api/teacher/projects" + (nameMap.size ? "?with_code=true" : "")), api("/api/teacher/tasks"), api("/api/teacher/share-requests"), api("/api/teacher/my-public-tasks")]);
-    courses = result[0].courses; projects = result[1].projects; tasks = result[2].tasks; shares = result[3].requests; myPublic = result[4].public_tasks;
+    const result = await Promise.all([api("/api/teacher/courses"), api("/api/teacher/projects" + (nameMap.size ? "?with_code=true" : "")), api("/api/teacher/tasks"), api("/api/teacher/share-requests"), api("/api/teacher/my-public-tasks"), api("/api/teacher/gallery-entries")]);
+    courses = result[0].courses; projects = result[1].projects; tasks = result[2].tasks; shares = result[3].requests; myPublic = result[4].public_tasks; galleryEntries = result[5].entries;
     if (!codeDefaultsLoaded && result[1].code_defaults) {
       $("project-create-form").code_readonly_days.value=result[1].code_defaults.readonly_days;
       codeDefaultsLoaded=true;
@@ -57,7 +57,7 @@
     taskStarter.replaceChildren(new Option("Kein Bezug", ""), ...projects.map(p => new Option(p.title + " #" + p.id, p.id)));
     if ([...taskStarter.options].some(o => o.value === selectedTaskStarter)) taskStarter.value = selectedTaskStarter;
     for (const p of projects) if (p.code && nameMap.has(p.code)) workspaceNames.set(p.workspace_id, nameMap.get(p.code));
-    populateCourses(); renderProjects(); renderTasks(); renderShares();
+    populateCourses(); renderProjects(); renderTasks(); renderShares(); renderGallery();
   }
   function renderProjects() {
     const filter = $("project-filter-course").value, state = $("project-filter-state").value, query = $("project-search").value.trim().toLowerCase();
@@ -296,7 +296,7 @@
       card.append(link("Programm prüfen", "/player?teacher="+s.project_id));
       for (const m of s.media) {const text=document.createElement("p");text.textContent=[m.orig_name,m.license,m.source].filter(Boolean).join(" · ");card.append(text);}
       if(s.status==="pending") card.append(button("Freigeben",async()=>{await write(`/api/teacher/share-requests/${s.id}/approve`,"POST",{});await refresh();}),button("Ablehnen",async()=>{await write(`/api/teacher/share-requests/${s.id}/reject`,"POST",{});await refresh();}));
-      if(s.status==="approved") card.append(link("Öffentlich ansehen","/p/"+s.slug),button("Widerrufen",async()=>{await write(`/api/teacher/share-requests/${s.id}/revoke`,"POST",{});await refresh();},"danger"));
+      if(s.status==="approved") card.append(link("Öffentlich ansehen","/p/"+s.slug),button("In Galerie stellen",async()=>{const alias=prompt("Autor-Alias (optional — nie der echte Name):","")||"";await write(`/api/teacher/share-requests/${s.id}/feature`,"POST",{author_alias:alias});await refresh();}),button("Widerrufen",async()=>{await write(`/api/teacher/share-requests/${s.id}/revoke`,"POST",{});await refresh();},"danger"));
       $("share-list").append(card);
     }
   }
@@ -366,11 +366,75 @@
     if (!result.tasks.length) $("gallery").textContent="Keine passenden Aufgaben.";
     for(const t of result.tasks) {const card=document.createElement("article");card.className="task-card";card.innerHTML=`<h4>${esc(t.title)}</h4><p>${esc(t.description)}</p>`;card.append(button("Für mich kopieren",async()=>{await write(`/api/teacher/gallery/${t.id}/copy`,"POST",{});await refresh();}));$("gallery").append(card);}
   }
+  async function renderGallery() {
+    const list = $("gallery-entries"); if (!list) return; list.replaceChildren();
+    if (!galleryEntries.length) { list.textContent = "Noch keine Galerie-Beiträge."; return; }
+    for (const e of galleryEntries) {
+      const card = document.createElement("article"); card.className = "task-card";
+      card.innerHTML = `<h4>${esc(e.title)} <small>· ${esc(e.slug)}</small></h4>
+        <p class="muted">${esc({published:"Öffentlich",hidden:"Versteckt"}[e.status]||e.status)} · ${esc(e.source_type==="github" ? (e.mode==="link" ? "GitHub-Link" : "GitHub-Import") : "Community")}${e.category ? " · " + esc(e.category) : ""}${e.license ? " · Lizenz: " + esc(e.license) : ""}${e.commit_sha ? " · Commit " + esc(e.commit_sha.slice(0,8)) : ""}${e.files_count ? " · " + e.files_count + " Dateien" : ""}</p>
+        <p class="muted">${esc(e.description || "")}</p>`;
+      const actions = document.createElement("div"); actions.className = "task-controls";
+      if (e.page_url) actions.append(link("Ansehen", e.page_url));
+      if (e.player_url) actions.append(link("Starten", e.player_url));
+      if (e.github_url) actions.append(link("GitHub", e.github_url));
+      actions.append(link("Cover", e.cover_url));
+      actions.append(button(e.status === "published" ? "Verstecken" : "Veröffentlichen", async () => {
+        await write(`/api/teacher/gallery-entries/${e.id}/${e.status === "published" ? "hide" : "publish"}`, "POST", {}); await refresh();
+      }));
+      actions.append(button("Bearbeiten", async () => {
+        const title = prompt("Titel:", e.title); if (title === null) return;
+        const category = prompt("Kategorie:", e.category); if (category === null) return;
+        const alias = prompt("Autor-Alias:", e.author_alias); if (alias === null) return;
+        const license = prompt("Lizenz:", e.license); if (license === null) return;
+        await write(`/api/teacher/gallery-entries/${e.id}`, "PATCH", { title, category, author_alias: alias, license }); await refresh();
+      }));
+      actions.append(button("Cover hochladen", () => {
+        const input = document.createElement("input"); input.type = "file"; input.accept = "image/*";
+        input.addEventListener("change", guarded(async () => {
+          if (!input.files[0]) return;
+          const fd = new FormData(); fd.append("file", input.files[0]);
+          const r = await fetch(`/api/teacher/gallery-entries/${e.id}/cover`, { method: "POST", headers: { "X-CSRF-Token": sessionStorage.getItem("csrf") || "" }, body: fd });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
+          await refresh();
+        }));
+        input.click();
+      }));
+      actions.append(button("Eigenes Cover entfernen", async () => { await api(`/api/teacher/gallery-entries/${e.id}/cover`, { method: "DELETE" }); await refresh(); }));
+      if (e.source_type === "github" && e.mode === "import") actions.append(button("Neu importieren", async () => {
+        const r = await write(`/api/teacher/gallery-entries/${e.id}/refresh`, "POST", {});
+        status(r.changed.length ? `Neu importiert (${r.commit_sha.slice(0, 8)}): ${r.changed.length} Datei(en) geändert${r.changed.length <= 5 ? " — " + r.changed.join(", ") : ""}` : "Bereits aktuell (" + r.commit_sha.slice(0, 8) + ").");
+        await refresh();
+      }));
+      actions.append(button("Löschen", async () => {
+        if (!confirm("Galerie-Eintrag löschen?" + (e.source_type === "github" && e.mode === "import" ? " Das importierte Projekt wird mit gelöscht." : ""))) return;
+        await api(`/api/teacher/gallery-entries/${e.id}`, { method: "DELETE" }); await refresh();
+      }, "danger"));
+      card.append(actions);
+      list.append(card);
+    }
+  }
+  async function loadCatalog() {
+    const box = $("gallery-catalog"); box.textContent = "Lade Katalog …";
+    const data = await api("/api/teacher/gallery-entries/catalog");
+    box.replaceChildren();
+    if (!data.examples.length) { box.textContent = "Katalog ist leer."; return; }
+    for (const ex of data.examples) {
+      const row = document.createElement("p");
+      row.append(document.createTextNode(`${ex.name} · ${ex.category || "—"} · ${ex.license || "—"} `));
+      row.append(
+        button("Importieren", async () => { await write("/api/teacher/gallery-entries/from-catalog", "POST", { name: ex.name, mode: "import" }); await refresh(); }),
+        button("Nur verlinken", async () => { await write("/api/teacher/gallery-entries/from-catalog", "POST", { name: ex.name, mode: "link" }); await refresh(); })
+      );
+      box.append(row);
+    }
+  }
   document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",guarded(async()=>{
     document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));
     document.querySelectorAll(".tab-panel").forEach(p=>p.classList.toggle("hidden",p.id!=="tab-"+b.dataset.tab));
     if(b.dataset.tab==="audit") {const result=await api("/api/teacher/audit?limit=100");$("audit-list").replaceChildren(...result.entries.map(e=>{const li=document.createElement("li");li.textContent=fmtDate(e.ts)+" · "+window.miniworldsAuditLabel(e.action)+(e.target ? " · "+e.target : "");return li;}));}
     if(b.dataset.tab==="tasks") await loadGallery();
+    if(b.dataset.tab==="gallery") await renderGallery();
     if(b.dataset.tab==="keys") {await loadKeyScopes();await renderApiKeys();}
   })));
   $("course-create-form").addEventListener("submit",guarded(async e=>{await write("/api/teacher/courses","POST",{title:e.target.elements.namedItem("title").value,school_year:e.target.school_year.value});e.target.reset();await refresh();}));
@@ -429,6 +493,18 @@
     if(codeIndex<0||nameIndex<0)throw new Error("Die Datei benötigt die Spalten Code und Name.");
     nameMap.clear();workspaceNames.clear();for(const row of rows){const code=String(row[codeIndex]||"").trim().toUpperCase(),name=String(row[nameIndex]||"").trim();if(code&&name)nameMap.set(code,name);}
     $("namejoin-status").textContent=nameMap.size+" Zuordnungen lokal geladen.";await refresh();
+  }));
+  $("gallery-refresh").addEventListener("click", guarded(refresh));
+  $("gallery-catalog-load").addEventListener("click", guarded(loadCatalog));
+  $("gallery-create-form").addEventListener("submit", guarded(async e => {
+    const f = e.target;
+    const result = await write("/api/teacher/gallery-entries", "POST", {
+      mode: f.mode.value, repo_url: f.repo_url.value.trim(), repo_path: f.repo_path.value.trim() || null,
+      commit_sha: f.commit_sha.value.trim() || null, slug: f.slug.value.trim() || null,
+      title: f.title.value.trim() || null, category: f.category.value.trim() || null,
+      author_alias: f.author_alias.value.trim() || null, license: f.license.value.trim() || null,
+    });
+    f.reset(); status(`„${result.entry.title}“ zur Galerie hinzugefügt (${result.entry.slug}).`); await refresh();
   }));
   guarded(async()=>{const session=await api("/api/auth/session");sessionStorage.setItem("csrf",session.csrf);await refresh();await renderTemplateCodes();})();
 })();

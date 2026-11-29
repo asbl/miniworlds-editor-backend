@@ -37,6 +37,15 @@ services:
       traefik.http.routers.miniworlds-backend.entrypoints: websecure
       traefik.http.routers.miniworlds-backend.tls.certresolver: alpnresolver
       traefik.http.routers.miniworlds-backend.service: miniworlds-backend
+      # Launch-Page und öffentliche Galerie laufen auf demselben Container
+      traefik.http.routers.miniworlds-launch.rule: Host(`miniworlds.opencoding.de`)
+      traefik.http.routers.miniworlds-launch.entrypoints: websecure
+      traefik.http.routers.miniworlds-launch.tls.certresolver: alpnresolver
+      traefik.http.routers.miniworlds-launch.service: miniworlds-backend
+      traefik.http.routers.miniworlds-gallery.rule: Host(`gallery.miniworlds.opencoding.de`) || Host(`gallerie.miniworlds.opencoding.de`)
+      traefik.http.routers.miniworlds-gallery.entrypoints: websecure
+      traefik.http.routers.miniworlds-gallery.tls.certresolver: alpnresolver
+      traefik.http.routers.miniworlds-gallery.service: miniworlds-backend
       traefik.http.services.miniworlds-backend.loadbalancer.server.port: "8000"
   backup:
     <<: *runtime

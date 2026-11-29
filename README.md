@@ -105,6 +105,41 @@ project files, and the popup creates project + task via `POST /api/teacher/offer
 optionally publishes both (`/p/<slug>`, `/t/<slug>`). The editor itself never receives
 teacher cookies or tokens.
 
+## Launch page and gallery subdomain
+
+`miniworlds.opencoding.de` serves a static launch page (editor, gallery, docs, teacher login) when
+`GET /` arrives with `Host: miniworlds.opencoding.de` (`LAUNCH_HOST`); on the backend host `/`
+still redirects to `/play`. `gallery.miniworlds.opencoding.de` (also reachable as `gallerie.miniworlds.opencoding.de`,
+`GALLERY_URL` holds the canonical address) serves the public
+gallery `/gallery` plus `GET /api/gallery` (search, category/source filters, sort, pagination;
+published entries only, `Cache-Control: public, max-age=60`). All hosts are routed to the same
+container via Traefik labels in `deploy/compose.yml` — add the DNS records
+(`miniworlds`, `gallery`, `gallerie` under `miniworlds.opencoding.de`) to the same server.
+
+Gallery entries (`gallery_entries`) reference either a frozen snapshot (student share approved by
+a teacher via `POST /api/teacher/share-requests/{id}/feature`, shown with an alias only — revoking
+the share hides the entry) or a GitHub example. GitHub examples come in two modes: `link` (only the
+repo link is shown) or `import` (default: shallow clone, converted into the editor project format,
+frozen as a snapshot — playable at `/player?public=<slug>`, licensed media frozen with it). Repo
+URLs must be `https://github.com/<owner>/<repo>` with the owner on `GALLERY_REPO_ALLOWLIST`
+(default `asbl/`); `file://` is only accepted with `GALLERY_ALLOW_FILE_URLS=1` (tests). Limits:
+`GALLERY_MAX_FILES`, `GALLERY_MAX_TOTAL_BYTES`, `GALLERY_CLONE_TIMEOUT`,
+`GALLERY_IMPORTS_PER_HOUR` per teacher; symlinks in the repo are rejected. `POST …/refresh`
+re-imports the current HEAD and answers with the changed-file diff; the pinned `commit_sha` is
+stored per entry. The cover image is the first image of the snapshot by default; teachers can
+upload their own (`POST …/cover`, image magic-byte checked, `GALLERY_COVER_MAX_BYTES`).
+
+The catalog for one-click imports is `gallery.json` in the meta repository
+`asbl/miniworlds_gallery` (`GALLERY_CATALOG_URL`): `scripts/split_examples.py` splits
+`asbl/miniworlds_examples` with `git subtree split` into one repo per example
+(`asbl/miniworlds-ex-<kategorie>-<name>`), adds them as submodules to the meta repo and writes
+`gallery.json`. Teachers pick entries from the catalog (`GET /api/teacher/gallery-entries/catalog`,
+`POST …/from-catalog`) or paste any allowed repo URL. `scripts/backfill_gallery.py` creates hidden
+entries for pre-existing active snapshots. Teacher endpoints live under
+`/api/teacher/gallery-entries` and need the `shares` API-key scope; admins moderate under
+`/api/admin/gallery-entries`. Public reports (`POST /api/gallery/{slug}/report`) are rate limited
+and land in the audit log.
+
 ## Compatibility and updates
 
 `GET /api/compatibility` reports API ranges, required frontend capabilities and the built revision.

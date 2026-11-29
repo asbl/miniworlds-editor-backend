@@ -118,3 +118,19 @@ dialog::backdrop { background: rgba(20, 30, 45, .4); }
 }
 
 #editor-preview { width: 100%; height: 85vh; min-height: 600px; border: 0; }
+
+/* Launch-Page und öffentliche Galerie */
+.launch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+.launch-card { display: block; padding: 1.2rem; background: var(--paper); border: 1px solid var(--border); border-radius: 6px; color: inherit; text-decoration: none; }
+.launch-card:hover { border-color: var(--accent, #2b6cb0); }
+.launch-card h2 { margin-top: 0; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; margin: 1rem 0; }
+.gallery-card { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.gallery-card img, .gallery-cover-fallback { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #e8edf2; display: flex; align-items: center; justify-content: center; color: var(--muted); font-weight: bold; }
+.gallery-card-body { padding: .8rem 1rem 1rem; display: flex; flex-direction: column; gap: .3rem; flex: 1; }
+.gallery-card-body h3 { margin: 0; }
+.gallery-card-body p { margin: .2rem 0; overflow-wrap: anywhere; }
+.gallery-card-body .muted { font-size: .85rem; }
+.gallery-card-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: auto; padding-top: .5rem; }
+a.button { display: inline-block; padding: .35rem .7rem; border: 1px solid var(--border); border-radius: 4px; text-decoration: none; color: inherit; background: #fff; font-size: .9rem; }
+a.button.secondary { background: transparent; }

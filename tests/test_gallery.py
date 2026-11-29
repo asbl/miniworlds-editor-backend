@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+
+from .conftest import auth, create_project, login, make_teacher, student_token
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+
+@pytest.fixture()
+def gsettings(tmp_path):
+    return Settings(
+        secret_key="test-secret",
+        database_url=f"sqlite:///{tmp_path}/test.db",
+        media_root=str(tmp_path / "media"),
+        git_root=str(tmp_path / "git"),
+        admin_email="admin@schule.de",
+        admin_password="adminpw123",
+        base_url="http://test",
+        cookie_secure=False,
+        session_hours=1,
+        student_token_hours=1,
+        gallery_allow_file_urls=True,
+    )
+
+
+@pytest.fixture()
+def gapp(gsettings):
+    return create_app(gsettings, enable_yearly_task=False)
+
+
+@pytest.fixture()
+def gclient(gapp):
+    with TestClient(gapp) as c:
+        yield c
+
+
+@pytest.fixture()
+def gclient2(gapp):
+    with TestClient(gapp) as c:
+        yield c
+
+
+@pytest.fixture()
+def gteacher(gclient):
+    return make_teacher(gclient)
+
+
+def _git(repo: Path, *args):
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=repo, check=True, capture_output=True)
+
+
+def make_repo(tmp_path) -> str:
+    repo = tmp_path / "exrepo"
+    (repo / "images").mkdir(parents=True)
+    (repo / "main.py").write_text("from miniworlds import *\nprint('hallo welt')\n")
+    (repo / "images" / "bild.png").write_bytes(PNG)
+    (repo / "LICENSE.md").write_text("CC0 1.0 Universal (CC0 1.0) Public Domain Dedication\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "initial")
+    return "file://" + str(repo)
+
+
+def post_entry(client, csrf, url, **kw):
+    body = {"repo_url": url, **kw}
+    return client.post("/api/teacher/gallery-entries", json=body, headers={"X-CSRF-Token": csrf})
+
+
+def test_link_only_entry(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    r = post_entry(gclient, gteacher, url, mode="link", slug="nur-link", title="Nur Link")
+    assert r.status_code == 200, r.text
+    e = r.json()["entry"]
+    assert e["mode"] == "link" and e["has_snapshot"] is False and e["player_url"] is None
+    assert len(e["commit_sha"]) == 40
+    # öffentlich sichtbar
+    r = gclient.get("/api/gallery")
+    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
+    slugs = [x["slug"] for x in r.json()["entries"]]
+    assert "nur-link" in slugs
+    r = gclient.get("/api/gallery/nur-link")
+    assert r.json()["entry"]["repo_url"] == url
+    # interne Lehrer-ID nicht öffentlich
+    assert "published_by" not in r.json()["entry"]
+    assert all("published_by" not in e for e in gclient.get("/api/gallery").json()["entries"])
+
+
+def test_symlink_in_repo_rejected(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    repo = tmp_path / "exrepo"
+    (repo / "evil.py").symlink_to("/etc/passwd")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "symlink")
+    r = post_entry(gclient, gteacher, url, mode="import", slug="evil")
+    assert r.status_code == 400 and "Symlink" in r.json()["detail"]
+
+
+def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    r = post_entry(gclient, gteacher, url, mode="import", slug="mein-beispiel", title="Mein Beispiel")
+    assert r.status_code == 200, r.text
+    e = r.json()["entry"]
+    assert e["has_snapshot"] is True and e["player_url"] == "/player?public=mein-beispiel"
+    assert e["license"] == "CC0"  # aus LICENSE.md erkannt
+    assert e["files_count"] >= 3
+    # Snapshot öffentlich: Seite, Payload, Medium
+    assert gclient.get("/p/mein-beispiel").status_code == 200
+    payload = gclient.get("/api/public/mein-beispiel").json()
+    assert payload["save"]["source"].startswith("from miniworlds import")
+    mid = payload["media"][0]["asset_id"]
+    r = gclient.get(f"/api/public/mein-beispiel/media/{mid}")
+    assert r.status_code == 200 and r.content == PNG
+    # Cover automatisch = erstes Bild
+    r = gclient.get("/api/gallery/mein-beispiel/cover")
+    assert r.status_code == 200 and r.content == PNG and r.headers["content-type"] == "image/png"
+    # Galerie-Liste + Detail
+    r = gclient.get("/api/gallery?source=github")
+    assert [x["slug"] for x in r.json()["entries"]] == ["mein-beispiel"]
+    assert gclient.get("/api/gallery?source=snapshot").json()["entries"] == []
+
+
+def test_repo_url_validation_and_allowlist(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    assert post_entry(gclient, gteacher, "https://evil.example.com/a/b", mode="link").status_code == 400
+    assert post_entry(gclient, gteacher, "https://github.com/other/repo", mode="link").status_code == 403
+    assert post_entry(gclient, gteacher, "", mode="link").status_code in (400, 422)
+    # repo_path-Manipulation
+    r = post_entry(gclient, gteacher, url, mode="import", slug="bad-path", repo_path="../..")
+    assert r.status_code == 400
+    r = post_entry(gclient, gteacher, url, mode="import", slug="bad-path2", repo_path="gibts-nicht")
+    assert r.status_code == 404
+
+
+def test_csrf_required_for_session(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    r = gclient.post("/api/teacher/gallery-entries", json={"repo_url": url, "mode": "link"})
+    assert r.status_code == 403  # Cookie-Session ohne CSRF-Header
+
+
+def test_api_key_scopes(gclient, gclient2, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+    r = gclient.post("/api/teacher/api-keys", json={"name": "k1", "scopes": ["read"], "expires_at": expires}, headers={"X-CSRF-Token": gteacher})
+    read_key = r.json()["token"]
+    r = gclient.post("/api/teacher/api-keys", json={"name": "k2", "scopes": ["shares"], "expires_at": expires}, headers={"X-CSRF-Token": gteacher})
+    shares_key = r.json()["token"]
+    # gclient2 hat keine Cookie-Session — nur der Schlüssel im Header zählt (kein CSRF nötig)
+    h_read, h_shares = {"Authorization": f"Bearer {read_key}"}, {"Authorization": f"Bearer {shares_key}"}
+    # read darf nicht schreiben, shares schon
+    assert gclient2.post("/api/teacher/gallery-entries", json={"repo_url": url, "mode": "link"}, headers=h_read).status_code == 403
+    r = gclient2.post("/api/teacher/gallery-entries", json={"repo_url": url, "mode": "link", "slug": "per-key"}, headers=h_shares)
+    assert r.status_code == 200, r.text
+    r = gclient2.get("/api/teacher/gallery-entries", headers=h_read)
+    assert r.status_code == 200 and r.json()["entries"][0]["slug"] == "per-key"
+
+
+def test_share_feature_and_revoke_hides_entry(gclient, gteacher, tmp_path):
+    p = create_project(gclient, gteacher)[0]
+    token = student_token(gclient, p["code"])
+    gclient.put("/api/play/save", json={"source": "print('schueler')", "db": None}, headers=auth(token))
+    gclient.post("/api/play/media", headers=auth(token), files={"file": ("bild.png", io.BytesIO(PNG), "application/octet-stream")}, data={"license": "CC0", "license_text": "", "source": "eigen"})
+    rid = gclient.post("/api/play/share-request", json={"declaration_accepted": True}, headers=auth(token)).json()["id"]
+    r = gclient.post(f"/api/teacher/share-requests/{rid}/approve", json={"slug": "schueler-spiel"}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200
+    # in Galerie aufnehmen
+    r = gclient.post(f"/api/teacher/share-requests/{rid}/feature", json={"author_alias": "coder123"}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    assert r.json()["slug"] == "schueler-spiel"
+    # doppeltes Feature → 409
+    assert gclient.post(f"/api/teacher/share-requests/{rid}/feature", json={}, headers={"X-CSRF-Token": gteacher}).status_code == 409
+    # öffentlich in der Galerie (Community-Quelle)
+    entries = gclient.get("/api/gallery?source=snapshot").json()["entries"]
+    assert [e["slug"] for e in entries] == ["schueler-spiel"]
+    assert entries[0]["author_alias"] == "coder123"
+    assert entries[0]["player_url"] == "/player?public=schueler-spiel"
+    assert gclient.get("/api/gallery/schueler-spiel/cover").status_code == 200
+    # Alias statt Name: Code appears nowhere in public payload
+    assert p["code"] not in json.dumps(entries[0])
+    # Widerruf → Snapshot und Galerie-Eintrag weg
+    gclient.post(f"/api/teacher/share-requests/{rid}/revoke", json={}, headers={"X-CSRF-Token": gteacher})
+    assert gclient.get("/p/schueler-spiel").status_code == 404
+    assert gclient.get("/api/gallery/schueler-spiel").status_code == 404
+    assert gclient.get("/api/gallery?source=snapshot").json()["entries"] == []
+
+
+def test_refresh_with_diff(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    r = post_entry(gclient, gteacher, url, mode="import", slug="refresh-me")
+    assert r.status_code == 200
+    old_sha = r.json()["entry"]["commit_sha"]
+    # neuer Commit im Quell-Repo
+    repo = tmp_path / "exrepo"
+    (repo / "main.py").write_text("print('version 2')\n")
+    (repo / "neu.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "update")
+    r = gclient.post("/api/teacher/gallery-entries/" + str(r.json()["entry"]["id"]) + "/refresh", json={}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["commit_sha"] != old_sha and body["version"] == 2
+    assert set(body["changed"]) >= {"main.py", "neu.py"}
+    payload = gclient.get("/api/public/refresh-me").json()
+    assert payload["save"]["source"] == "print('version 2')\n"
+    # erneutes Refresh ohne Änderung → leerer Diff
+    eid = gclient.get("/api/teacher/gallery-entries", headers={"X-CSRF-Token": gteacher}).json()["entries"][0]["id"]
+    r = gclient.post(f"/api/teacher/gallery-entries/{eid}/refresh", json={}, headers={"X-CSRF-Token": gteacher})
+    assert r.json()["changed"] == []
+
+
+def test_cover_upload_and_fallback(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    e = post_entry(gclient, gteacher, url, mode="import", slug="cover-test").json()["entry"]
+    eid = e["id"]
+    # Text als Bild → abgelehnt
+    r = gclient.post(f"/api/teacher/gallery-entries/{eid}/cover", headers={"X-CSRF-Token": gteacher},
+                     files={"file": ("x.png", io.BytesIO(b"kein bild"), "application/octet-stream")})
+    assert r.status_code == 400
+    # echtes PNG hochladen
+    other = b"\x89PNG\r\n\x1a\n" + b"\x11" * 16
+    r = gclient.post(f"/api/teacher/gallery-entries/{eid}/cover", headers={"X-CSRF-Token": gteacher},
+                     files={"file": ("cover.png", io.BytesIO(other), "image/png")})
+    assert r.status_code == 200
+    assert gclient.get("/api/gallery/cover-test/cover").content == other
+    # Cover löschen → automatisches Cover aus dem Snapshot
+    r = gclient.delete(f"/api/teacher/gallery-entries/{eid}/cover", headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200
+    assert gclient.get("/api/gallery/cover-test/cover").content == PNG
+
+
+def test_publish_hide_patch_and_isolation(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    e = post_entry(gclient, gteacher, url, mode="link", slug="edit-me", title="Alt").json()["entry"]
+    eid = e["id"]
+    r = gclient.patch(f"/api/teacher/gallery-entries/{eid}", json={"title": "Neu", "category": "snippet", "featured": True}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200 and r.json()["entry"]["title"] == "Neu"
+    r = gclient.get("/api/gallery?category=snippet")
+    assert [x["slug"] for x in r.json()["entries"]] == ["edit-me"]
+    r = gclient.post(f"/api/teacher/gallery-entries/{eid}/hide", json={}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200
+    assert gclient.get("/api/gallery/edit-me").status_code == 404
+    assert gclient.get("/api/gallery").json()["entries"] == []
+    gclient.post(f"/api/teacher/gallery-entries/{eid}/publish", json={}, headers={"X-CSRF-Token": gteacher})
+    assert gclient.get("/api/gallery/edit-me").status_code == 200
+    # anderer Lehrer sieht/fassen den Eintrag nicht an
+    other = make_teacher(gclient, email="zweite@schule.de")
+    assert gclient.patch(f"/api/teacher/gallery-entries/{eid}", json={"title": "gehackt"}, headers={"X-CSRF-Token": other}).status_code == 404
+    assert gclient.post(f"/api/teacher/gallery-entries/{eid}/hide", json={}, headers={"X-CSRF-Token": other}).status_code == 404
+
+
+def test_admin_moderation(gclient, gclient2, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    e = post_entry(gclient, gteacher, url, mode="link", slug="admin-test").json()["entry"]
+    admin_csrf = login(gclient2, "admin@schule.de", "adminpw123", "admin")
+    r = gclient2.get("/api/admin/gallery-entries", headers={"X-CSRF-Token": admin_csrf})
+    assert any(x["slug"] == "admin-test" for x in r.json()["entries"])
+    r = gclient2.post(f"/api/admin/gallery-entries/{e['id']}/hide", json={"hidden": True}, headers={"X-CSRF-Token": admin_csrf})
+    assert r.status_code == 200
+    assert gclient.get("/api/gallery/admin-test").status_code == 404
+    # Admin ohne CSRF darf nicht
+    assert gclient2.post(f"/api/admin/gallery-entries/{e['id']}/hide", json={"hidden": False}).status_code == 403
+
+
+def test_report_rate_limited(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    post_entry(gclient, gteacher, url, mode="link", slug="meldbar")
+    for _ in range(5):
+        assert gclient.post("/api/gallery/meldbar/report", json={"reason": "passt nicht"}).status_code == 200
+    assert gclient.post("/api/gallery/meldbar/report", json={"reason": "zu viel"}).status_code == 429
+    assert gclient.post("/api/gallery/gibts-nicht/report", json={"reason": "x"}).status_code == 404
+
+
+def test_catalog_and_from_catalog(gclient, gteacher, tmp_path, gsettings):
+    url = make_repo(tmp_path)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path / "exrepo", capture_output=True, text=True).stdout.strip()
+    catalog = {"examples": [{"name": "miniworlds-ex-test-exrepo", "title": "ExRepo", "category": "test", "path": "examples/test/exrepo", "repo_url": url, "commit": sha, "license": "CC0", "description": "Test"}]}
+    cat_file = tmp_path / "gallery.json"
+    cat_file.write_text(json.dumps(catalog))
+    gsettings.gallery_catalog_url = "file://" + str(cat_file)
+    r = gclient.get("/api/teacher/gallery-entries/catalog", headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    assert r.json()["examples"][0]["name"] == "miniworlds-ex-test-exrepo"
+    # Import-Modus: repo_path des Katalogs darf nicht als Unterordner gesetzt werden
+    r = gclient.post("/api/teacher/gallery-entries/from-catalog", json={"name": "miniworlds-ex-test-exrepo", "mode": "import"}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    e = r.json()["entry"]
+    assert e["slug"] == "miniworlds-ex-test-exrepo" and e["has_snapshot"] is True and e["repo_path"] is None
+    assert gclient.get("/api/public/miniworlds-ex-test-exrepo").json()["save"]["source"].startswith("from miniworlds")
+    assert gclient.post("/api/teacher/gallery-entries/from-catalog", json={"name": "unbekannt"}, headers={"X-CSRF-Token": gteacher}).status_code == 404
+
+
+def test_launch_page_and_gallery_html(gclient, gteacher):
+    r = gclient.get("/", headers={"host": "miniworlds.opencoding.de"})
+    assert r.status_code == 200 and "editor.opencoding.de" in r.text and "gallery.miniworlds.opencoding.de" in r.text
+    r = gclient.get("/", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"].startswith("/play")
+    r = gclient.get("/gallery")
+    assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60" and "g-grid" in r.text
+
+
+def test_backfill_creates_hidden_entries(gclient, gteacher):
+    p = create_project(gclient, gteacher)[0]
+    token = student_token(gclient, p["code"])
+    gclient.put("/api/play/save", json={"source": "print(1)", "db": None}, headers=auth(token))
+    rid = gclient.post("/api/play/share-request", json={"declaration_accepted": True}, headers=auth(token)).json()["id"]
+    gclient.post(f"/api/teacher/share-requests/{rid}/approve", json={"slug": "backfill-me"}, headers={"X-CSRF-Token": gteacher})
+    assert gclient.get("/api/gallery").json()["entries"] == []
+    r = gclient.post("/api/teacher/gallery-entries/backfill", json={}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200 and r.json()["created"] == 1
+    # versteckt → nicht öffentlich
+    assert gclient.get("/api/gallery").json()["entries"] == []
+    own = gclient.get("/api/teacher/gallery-entries", headers={"X-CSRF-Token": gteacher}).json()["entries"]
+    assert [e["slug"] for e in own] == ["backfill-me"] and own[0]["status"] == "hidden"
+
+
+def test_delete_import_removes_project(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    e = post_entry(gclient, gteacher, url, mode="import", slug="weg-damit").json()["entry"]
+    r = gclient.delete(f"/api/teacher/gallery-entries/{e['id']}", headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200
+    assert gclient.get("/p/weg-damit").status_code == 404
+    assert gclient.get("/api/teacher/gallery-entries", headers={"X-CSRF-Token": gteacher}).json()["entries"] == []
