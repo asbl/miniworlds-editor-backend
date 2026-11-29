@@ -7,7 +7,7 @@
     event?.preventDefault();
     try { await fn(event); } catch (error) { status(error.message); $("dashboard-status").classList.add("error"); }
   };
-  let courses = [], projects = [], tasks = [], shares = [];
+  let courses = [], projects = [], tasks = [], shares = [], myPublic = [];
   let codeDefaultsLoaded = false;
   const nameMap = new Map(), workspaceNames = new Map();
   const fmtDate = value => value ? new Date(value).toLocaleString("de-DE") : "—";
@@ -42,8 +42,8 @@
     }
   }
   async function refresh() {
-    const result = await Promise.all([api("/api/teacher/courses"), api("/api/teacher/projects" + (nameMap.size ? "?with_code=true" : "")), api("/api/teacher/tasks"), api("/api/teacher/share-requests")]);
-    courses = result[0].courses; projects = result[1].projects; tasks = result[2].tasks; shares = result[3].requests;
+    const result = await Promise.all([api("/api/teacher/courses"), api("/api/teacher/projects" + (nameMap.size ? "?with_code=true" : "")), api("/api/teacher/tasks"), api("/api/teacher/share-requests"), api("/api/teacher/my-public-tasks")]);
+    courses = result[0].courses; projects = result[1].projects; tasks = result[2].tasks; shares = result[3].requests; myPublic = result[4].public_tasks;
     if (!codeDefaultsLoaded && result[1].code_defaults) {
       $("project-create-form").code_readonly_days.value=result[1].code_defaults.readonly_days;
       codeDefaultsLoaded=true;
@@ -53,6 +53,9 @@
     const starter = $("starter-project"), selectedStarter = starter.value;
     starter.replaceChildren(new Option("Leeres Projekt", ""), ...projects.map(p => new Option(p.title + " #" + p.id, p.id)));
     if ([...starter.options].some(o => o.value === selectedStarter)) starter.value = selectedStarter;
+    const taskStarter = $("task-starter-project"), selectedTaskStarter = taskStarter.value;
+    taskStarter.replaceChildren(new Option("Kein Bezug", ""), ...projects.map(p => new Option(p.title + " #" + p.id, p.id)));
+    if ([...taskStarter.options].some(o => o.value === selectedTaskStarter)) taskStarter.value = selectedTaskStarter;
     for (const p of projects) if (p.code && nameMap.has(p.code)) workspaceNames.set(p.workspace_id, nameMap.get(p.code));
     populateCourses(); renderProjects(); renderTasks(); renderShares();
   }
@@ -81,6 +84,7 @@
       row.querySelector(".project-actions").append(link("Ansehen", "/player?teacher=" + p.id), document.createTextNode(" "), link("ZIP", `/api/teacher/projects/${p.id}/download`));
       const approved = shares.find(s => s.project_id === p.id && s.status === "approved");
       if (approved?.slug) row.querySelector(".project-actions").append(document.createTextNode(" "), link("Öffentlich", "/p/" + approved.slug));
+      else actions.append(button("Als Beispiel öffentlich teilen", () => publishProject(p)));
       actions.append(button("Umbenennen", async () => {
         const title = prompt("Projekttitel (keine Personennamen):", p.title); if (!title?.trim()) return;
         await write(`/api/teacher/projects/${p.id}`, "PATCH", {title:title.trim()}); await refresh();
@@ -144,6 +148,39 @@
     });
     document.body.append(dialog);dialog.showModal();
   }
+  let declarationText = "";
+  async function publishProject(p) {
+    if (!declarationText) declarationText = (await api("/api/teacher/share-declaration")).declaration_text;
+    const dialog = document.createElement("dialog"); dialog.className="panel access-dialog";
+    dialog.innerHTML=`<form><h3>Als Beispiel öffentlich teilen · ${esc(p.title)}</h3>
+      <p class="muted">Der aktuelle Stand wird eingefroren und öffentlich erreichbar. Spätere Änderungen am Projekt ändern die veröffentlichte Version nicht; zum Aktualisieren widerrufst du und teilst erneut.</p>
+      <label>Adresse (optional, nur a–z, 0–9, „-“) <input name="slug" maxlength="60" placeholder="automatisch"></label>
+      <label><input type="checkbox" name="declaration" required> ${esc(declarationText)}</label>
+      <label><input type="checkbox" name="publish_tasks"> Zugeordnete Aufgaben jetzt in der Galerie veröffentlichen (<code>/t/&lt;slug&gt;</code>, verlinken automatisch auf dieses Beispiel)</label>
+      <div class="publish-result" hidden></div>
+      <p role="alert"></p><button>Teilen</button> <button type="button" data-cancel>Schließen</button></form>`;
+    const close=()=>{dialog.close();dialog.remove();};
+    dialog.querySelector("[data-cancel]").onclick=close;dialog.addEventListener("cancel",()=>dialog.remove());
+    dialog.addEventListener("close",()=>{refresh().catch(()=>{});});
+    const resultBox=dialog.querySelector(".publish-result");
+    const addLink=(label,url)=>{
+      const line=document.createElement("p"),a=link(label,location.origin+url);
+      line.append(a,document.createTextNode(" "),button("Kopieren",async()=>{await navigator.clipboard.writeText(location.origin+url);status("Link kopiert: "+url);},"secondary"));
+      resultBox.append(line);
+    };
+    dialog.querySelector("form").addEventListener("submit",async event=>{
+      event.preventDefault(); const f=event.target;
+      try {
+        const data=await write(`/api/teacher/projects/${p.id}/publish`,"POST",{slug:f.slug.value.trim()||null,declaration_accepted:f.declaration.checked,publish_tasks:f.publish_tasks.checked});
+        resultBox.hidden=false;resultBox.replaceChildren();
+        addLink("Öffentliche Seite",data.url);
+        addLink("Im Editor starten",data.player_url);
+        for (const t of data.tasks||[]) addLink("Aufgabe: "+t.title,t.url);
+        status(`Projekt „${p.title}“ ist öffentlich: ${data.url}`);
+      } catch(error) {dialog.querySelector('[role="alert"]').textContent=error.message;}
+    });
+    document.body.append(dialog);dialog.showModal();
+  }
   async function renderTemplateCodes() {
     const {codes}=await api("/api/teacher/template-codes"), box=$("template-codes");box.replaceChildren();
     if (!codes.length) box.textContent="Keine Vorlagencodes.";
@@ -200,7 +237,10 @@
       }), button("Aufgabe löschen", async () => {
         if (!confirm("Aufgabe und sämtliche zugehörigen Abgaben endgültig löschen?")) return;
         await api(`/api/teacher/tasks/${task.id}`,{method:"DELETE"}); await refresh();
-      }, "danger")); card.append(controls);
+      }, "danger"));
+      const pub = myPublic.find(pt => pt.task_id === task.id && pt.status === "published");
+      if (pub) controls.append(link("Öffentlich: /t/" + pub.slug, "/t/" + pub.slug));
+      card.append(controls);
       const subBox = document.createElement("div"); subBox.className="submissions";card.append(subBox);
       $("tasks-list").append(card);
     }
@@ -339,8 +379,33 @@
     const result=await write("/api/teacher/projects","POST",{count:Number(f.count.value),course_id:Number(f.course_id.value)||null,template_project_id:Number(f.template_project_id.value)||null,access_mode:f.access_mode.value,code_readonly_days:Number(f.code_readonly_days.value),writable_until:f.writable_until.value ? new Date(f.writable_until.value).toISOString() : null,code_expires_at:f.code_expires_at.value ? new Date(f.code_expires_at.value).toISOString() : null});
     $("new-codes").textContent=result.projects.map(p=>p.code).join("\n");$("new-codes").classList.remove("hidden");await refresh();await renderTemplateCodes();
   }));
+  const taskItemPlaceholder = kind => kind === "checkbox" ? "z. B. Spieler bewegt sich mit den Pfeiltasten" : "z. B. Tipp: Schau dir on_key_down im Beispiel an";
+  function newTaskItemRow(kind = "text") {
+    const li = document.createElement("li");
+    const kindSel = document.createElement("select"); kindSel.name = "kind"; kindSel.setAttribute("aria-label", "Aufgabentyp");
+    kindSel.append(new Option("Information / Tipp", "text"), new Option("Checkbox (abhakbar)", "checkbox"));
+    kindSel.value = kind;
+    const input = document.createElement("input"); input.name = "prompt"; input.maxLength = 2000;
+    input.placeholder = taskItemPlaceholder(kind); input.setAttribute("aria-label", "Aufgabentext");
+    kindSel.addEventListener("change", () => { input.placeholder = taskItemPlaceholder(kindSel.value); });
+    li.append(kindSel, input, button("Entfernen", () => li.remove(), "danger"));
+    return li;
+  }
+  function resetNewTaskItems() { const list = $("new-task-items"); list.replaceChildren(newTaskItemRow()); }
+  $("add-task-item").addEventListener("click", () => $("new-task-items").append(newTaskItemRow()));
   $("task-create-form").addEventListener("submit",guarded(async e=>{
-    const f=e.target;await write("/api/teacher/tasks","POST",{title:f.elements.namedItem("title").value,description:f.description.value,course_id:Number(f.course_id.value)||null,is_template_for_new_projects:f.is_template_for_new_projects.checked});f.reset();await refresh();
+    const f=e.target;
+    const title=f.elements.namedItem("title").value;
+    const created=await write("/api/teacher/tasks","POST",{title,description:f.description.value,course_id:Number(f.course_id.value)||null,is_template_for_new_projects:f.is_template_for_new_projects.checked});
+    const tid=created.task.id;
+    for (const li of $("new-task-items").querySelectorAll("li")) {
+      const kind=li.querySelector("select[name=kind]").value, promptText=li.querySelector("input[name=prompt]").value.trim();
+      if (promptText) await write(`/api/teacher/tasks/${tid}/items`,"POST",{kind,prompt:promptText});
+    }
+    const starter=Number(f.starter_project_id.value)||null;
+    if (starter) await write(`/api/teacher/tasks/${tid}/assign`,"POST",{project_ids:[starter]});
+    f.reset(); resetNewTaskItems(); await refresh();
+    status(`Aufgabe „${title}“ angelegt.`);
   }));
   for (const id of ["project-filter-course","project-filter-state"]) $(id).addEventListener("change",renderProjects);
   $("project-search").addEventListener("input",renderProjects);$("task-filter-course").addEventListener("change",renderTasks);
@@ -356,6 +421,7 @@
   $("bulk-lock").addEventListener("click",guarded(()=>bulk({read_only:true})));$("bulk-unlock").addEventListener("click",guarded(()=>bulk({read_only:false})));
   $("bulk-move").addEventListener("click",guarded(()=>bulk({course_id:Number($("bulk-course").value)||null})));
   $("gallery-search").addEventListener("click",guarded(loadGallery));
+  resetNewTaskItems();
   $("namejoin-file").addEventListener("change",guarded(async event=>{
     const file=event.target.files[0];if(!file)return;const workbook=XLSX.read(await file.arrayBuffer(),{type:"array"});
     const rows=XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]],{header:1});

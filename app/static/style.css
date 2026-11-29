@@ -73,6 +73,11 @@ summary:focus-visible { border-radius: 2px; }
 .action-items { display: flex; flex-direction: column; align-items: stretch; gap: .4rem; }
 .action-items button { text-align: left; white-space: normal; }
 .project-actions > a { display: inline-block; margin-right: .5rem; }
+#task-create-form fieldset { border: 1px solid var(--border); border-radius: 6px; margin: .8rem 0; padding: .4rem 1rem .9rem; }
+#task-create-form legend { padding: 0 .4rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.item-list { margin: .4rem 0; padding-left: 1.4rem; }
+.item-list li { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: .45rem 0; list-style: decimal; }
+.item-list li input[name=prompt] { flex: 1 1 320px; }
 .task-card { padding: 1rem 0; margin: .5rem 0; border-bottom: 1px solid var(--border); }
 .task-card:last-child { border-bottom: 0; }
 .task-card label { margin: .6rem 0; }
@@ -89,6 +94,7 @@ pre { padding: .7rem; margin: .7rem 0; max-height: 300px; overflow: auto; backgr
 dialog { width: min(1050px, 92vw); max-height: 90vh; overflow: auto; padding: 1.5rem; border: 1px solid var(--border); border-radius: 6px; }
 dialog.access-dialog { width: min(520px, 92vw); }
 dialog.access-dialog input:not([type=checkbox]) { width: 100%; }
+.publish-result p { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
 dialog::backdrop { background: rgba(20, 30, 45, .4); }
 .py-keyword { color:#7b2fa0; font-weight:bold; }
 .py-string { color:#126c3e; }.py-comment { color:#667583; }.py-number { color:#b04c00; }

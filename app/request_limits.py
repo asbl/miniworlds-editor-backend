@@ -7,7 +7,12 @@ from .services import MAX_MEDIA_FILE_BYTES
 
 async def buffer_request(request, settings):
     path = request.url.path
-    limit = settings.max_request_bytes if path == "/api/play/save" else 1024 * 1024
+    if path == "/api/teacher/offers":
+        # Angebot aus dem Editor: Transport-Cap an der Projekt-Quota orientiert (Base64 + JSON ≈ 1,4x),
+        # nicht am allgemeinen Speicher-Cap — sonst puffert die Middleware 64 MB vor der Authentifizierung.
+        limit = min(settings.max_request_bytes, settings.default_quota_bytes * 2)
+    else:
+        limit = settings.max_request_bytes if path == "/api/play/save" else 1024 * 1024
     if path == "/api/play/media":
         limit = MAX_MEDIA_FILE_BYTES + 128 * 1024
     try:

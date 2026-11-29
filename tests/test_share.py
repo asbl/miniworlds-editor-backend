@@ -113,3 +113,60 @@ def test_public_report_logged(client, client2, teacher_csrf):
     admin2 = login(client2, "admin@schule.de", "adminpw123", "admin")
     r = client2.get("/api/admin/audit", headers={"X-CSRF-Token": admin2})
     assert any(e["action"] == "public_report" for e in r.json()["entries"])
+
+
+def test_teacher_one_click_publish(client, client2, teacher_csrf):
+    p = create_project(client, teacher_csrf)[0]
+    token = student_token(client, p["code"])
+    client.put("/api/play/save", json={"source": "print('beispiel')", "db": None}, headers=auth(token))
+
+    # Versicherung fehlt → 400
+    r = client.post(f"/api/teacher/projects/{p['id']}/publish", json={"declaration_accepted": False}, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 400
+
+    # Aufgabe an das Projekt zuweisen
+    tid = client.post("/api/teacher/tasks", json={"title": "Aufgabe zum Beispiel"}, headers={"X-CSRF-Token": teacher_csrf}).json()["task"]["id"]
+    client.post(f"/api/teacher/tasks/{tid}/items", json={"kind": "checkbox", "prompt": "Programm gestartet"}, headers={"X-CSRF-Token": teacher_csrf})
+    client.post(f"/api/teacher/tasks/{tid}/assign", json={"project_ids": [p["id"]]}, headers={"X-CSRF-Token": teacher_csrf})
+
+    # Ein-Klick-Publish mit eigenem Slug und Aufgaben
+    r = client.post(f"/api/teacher/projects/{p['id']}/publish",
+                    json={"slug": "mein-beispiel", "declaration_accepted": True, "publish_tasks": True},
+                    headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["url"] == "/p/mein-beispiel"
+    assert body["player_url"] == "/player?public=mein-beispiel"
+    assert len(body["tasks"]) == 1 and body["tasks"][0]["url"].startswith("/t/")
+
+    # öffentlich ohne Login erreichbar, Snapshot eingefroren
+    assert client.get("/p/mein-beispiel").status_code == 200
+    payload = client.get("/api/public/mein-beispiel").json()
+    assert payload["save"]["source"] == "print('beispiel')"
+    client.put("/api/play/save", json={"source": "print('geändert')", "db": None}, headers=auth(token))
+    assert client.get("/api/public/mein-beispiel").json()["save"]["source"] == "print('beispiel')"
+
+    # Aufgabenliste öffentlich in Galerie und als /t/<slug>-Seite, automatisch mit dem Beispiel verlinkt
+    tslug = body["tasks"][0]["slug"]
+    assert body["tasks"][0]["example_slug"] == "mein-beispiel"
+    tpage = client.get(f"/t/{tslug}")
+    assert tpage.status_code == 200
+    assert 'href="/p/mein-beispiel"' in tpage.text
+    gal = client.get("/api/teacher/gallery", headers={"X-CSRF-Token": teacher_csrf}).json()["tasks"]
+    assert gal[0]["slug"] == tslug and gal[0]["example_slug"] == "mein-beispiel"
+
+    # Versicherungstext für den Dialog
+    d = client.get("/api/teacher/share-declaration", headers={"X-CSRF-Token": teacher_csrf}).json()
+    assert "Urheberrechte" in d["declaration_text"]
+
+    # erneutes Publish → 409; fremder Lehrer → 404
+    r = client.post(f"/api/teacher/projects/{p['id']}/publish", json={"declaration_accepted": True}, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 409 and "mein-beispiel" in r.json()["detail"]
+    t2 = make_teacher(client2, email="t2@schule.de")
+    r = client2.post(f"/api/teacher/projects/{p['id']}/publish", json={"declaration_accepted": True}, headers={"X-CSRF-Token": t2})
+    assert r.status_code == 404
+
+    # Widerruf macht die öffentliche Seite zu
+    rid = client.get("/api/teacher/share-requests", headers={"X-CSRF-Token": teacher_csrf}).json()["requests"][0]["id"]
+    client.post(f"/api/teacher/share-requests/{rid}/revoke", json={}, headers={"X-CSRF-Token": teacher_csrf})
+    assert client.get("/p/mein-beispiel").status_code == 404

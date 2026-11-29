@@ -110,7 +110,15 @@
       });
       if (res.status === 200) {
         sessionStorage.setItem("csrf", res.data.csrf);
-        location.href = res.data.role === "admin" ? "/admin" : "/teacher";
+        const next = new URLSearchParams(location.search).get("next");
+        // Nur same-origin-Pfade. Über URL-Parsing prüfen: Backslash und Steuerzeichen (\t, \n, \r)
+        // werden im Special-Scheme-URL-Parser zu "/" bzw. entfernt — "/\t//evil" würde sonst nach extern zeigen.
+        let safeNext = null;
+        try {
+          const u = new URL(next || "", location.origin);
+          if (next && next.startsWith("/") && u.origin === location.origin) safeNext = u.pathname + u.search + u.hash;
+        } catch { /* ungültige URL ignorieren */ }
+        location.href = safeNext || (res.data.role === "admin" ? "/admin" : "/teacher");
       } else {
         el("err").textContent = (res.data && res.data.detail) || "Anmeldung fehlgeschlagen";
       }

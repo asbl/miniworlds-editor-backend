@@ -270,6 +270,7 @@ class PublicTask(Base):
     author_alias: Mapped[str] = mapped_column(String(128), default="")
     school: Mapped[str | None] = mapped_column(String(255))
     license: Mapped[str] = mapped_column(String(64), default="platform-intern")
+    example_slug: Mapped[str | None] = mapped_column(String(64))  # öffentliches Beispielprojekt (/p/<slug>), zu dem die Aufgabe gehört
     status: Mapped[str] = mapped_column(String(16), default="published")  # published | hidden
     published_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

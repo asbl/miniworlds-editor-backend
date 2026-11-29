@@ -63,6 +63,20 @@ def teacher_page(request: Request, db: Session = Depends(get_db)):
     return TEMPLATES.TemplateResponse(request, "teacher.html", {"user": user, "page": "teacher"})
 
 
+@router.get("/teacher/offer", response_class=HTMLResponse, include_in_schema=False)
+def teacher_offer(request: Request, settings: Settings = Depends(get_settings), db: Session = Depends(get_db)):
+    """Popup-Ziel für das Editor-Menü: bestätigt dem Editor per postMessage die Lehrer-Session."""
+    from urllib.parse import urlsplit
+    def _origin(url: str) -> str:
+        parts = urlsplit(url.strip())
+        return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+    user = get_current_user(request, db)
+    if not user or user.role != "teacher":
+        return RedirectResponse("/teacher/login?next=/teacher/offer", status_code=302)
+    origins = sorted({o for o in (_origin(x) for x in settings.frontend_origins.split(",")) if o} | {_origin(settings.editor_url)})
+    return TEMPLATES.TemplateResponse(request, "offer.html", {"page": "offer", "user": user, "editor_origins": origins})
+
+
 @router.get("/play", include_in_schema=False)
 def play_page(settings: Settings = Depends(get_settings)):
     # No project codes or credentials in a redirect URL.
@@ -134,6 +148,7 @@ def public_task_page(slug: str, request: Request, db: Session = Depends(get_db))
             "author_alias": pt.author_alias,
             "school": pt.school,
             "license": pt.license,
+            "example_slug": pt.example_slug,
             "version": pt.version,
             "published_at": pt.published_at.isoformat() if pt.published_at else None,
         },

@@ -78,6 +78,32 @@ Admins see how many keys a teacher account has and can revoke all of them at onc
 teacher list — useful if a key leaked. Deleting a teacher account removes its keys with it.
 Expired keys stay in the list marked *abgelaufen* for `API_KEY_RETENTION_DAYS` (30 days) so the
 teacher can see what ran out; the maintenance job then deletes them (`api_keys_purged`).
+## Sharing examples and tasks publicly
+
+A teacher publishes one of their own projects as a public example with one click
+("Als Beispiel öffentlich teilen" in the project's menu): the teacher confirms the rights
+declaration, optionally picks a slug, and the current state is frozen as a snapshot
+(save + media + licenses). The result is the public page `/p/<slug>` and the runnable
+preview `/player?public=<slug>` — these are the stable links to list next to the examples
+on GitHub. Revoking in the "Freigaben" tab deactivates the link (404). Student projects
+keep the two-step flow (student requests sharing, teacher approves) for minor protection.
+
+With the option "publish assigned tasks" the tasks assigned to that project are published
+to the task gallery in the same step; each task page `/t/<slug>` links back to the example
+(`example_slug`), so example and task list can be added to GitHub together. Other teachers
+can copy published tasks from the gallery. Media licenses are frozen into the snapshot and
+the ZIP export (`licenses.json`).
+
+For a class, a one-time template code (`access_mode=template_once`) creates an own copy of
+the example project — including its assigned tasks — when redeemed at `/api/claim`.
+
+Teachers can also publish straight from the editor: the editor menu "Als Beispiel in die
+Galerie stellen" opens `/teacher/offer` in a popup. That page checks the teacher session
+cookie and confirms the role to the editor via `postMessage` (`ready`/`offer` handshake,
+origins limited to `EDITOR_URL`/`FRONTEND_ORIGINS`); the editor then sends the current
+project files, and the popup creates project + task via `POST /api/teacher/offers` and
+optionally publishes both (`/p/<slug>`, `/t/<slug>`). The editor itself never receives
+teacher cookies or tokens.
 
 ## Compatibility and updates
 

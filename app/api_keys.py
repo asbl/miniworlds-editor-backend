@@ -32,8 +32,9 @@ SCOPES = {
     "shares": "Öffentliche Freigaben und Galeriebeiträge veröffentlichen oder zurückziehen",
 }
 
-# Nur mit angemeldeter Lehrkraft: Schlüsselverwaltung und Massenausgaben.
-SESSION_ONLY = frozenset({"api-keys", "export", "projects.xlsx", "projects.csv"})
+# Nur mit angemeldeter Lehrkraft: Schlüsselverwaltung, Massenausgaben und der interaktive
+# Editor-Angebotsfluss (Popup /teacher/offer braucht die Cookie-Session samt CSRF).
+SESSION_ONLY = frozenset({"api-keys", "export", "projects.xlsx", "projects.csv", "offers", "share-declaration"})
 _READ = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
