@@ -133,11 +133,11 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
         public_payload(slug, db)  # 404, solange nicht öffentlich
         endpoint = f"/api/public/{quote(slug, safe='')}"
         # Kanonisch auf dem Backend-Host ausliefern: nur dort darf der Editor das
-        # Vorschau-Iframe einbetten (frame-ancestors). Aufrufe über andere Hosts
-        # (z. B. Galerie-Subdomain via gecachter/alter Links) werden dorthin umgeleitet.
+        # Vorschau-Iframe einbetten (frame-ancestors). Aufrufe über die
+        # Galerie-Hosts (gecachte/alte Links) werden dorthin umgeleitet.
         base_host = (urlsplit(settings.base_url).hostname or "").lower()
         req_host = (request.headers.get("host") or "").split(":")[0].lower()
-        if base_host and req_host and req_host != base_host:
+        if req_host in settings.gallery_hosts() and req_host != base_host:
             return RedirectResponse(settings.base_url.rstrip("/") + "/player?" + request.url.query, status_code=307)
     if endpoint is None:
         return RedirectResponse(settings.editor_url, status_code=307)

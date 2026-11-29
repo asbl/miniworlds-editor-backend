@@ -134,8 +134,8 @@ the share hides the entry) or a GitHub example. GitHub examples come in two mode
 repo link is shown) or `import` (default: shallow clone, converted into the editor project format,
 frozen as a snapshot — playable at `/player?public=<slug>`, licensed media frozen with it). Player
 links (`player_url` in the gallery API, `/p/<slug>`, `/t/<slug>`) are absolute on `BASE_URL` and open
-in a new tab: the editor only allows `frame-ancestors` from the backend host, so `/player` on any
-other host (e.g. the gallery subdomain) 307-redirects to `BASE_URL`. Repo
+in a new tab: the editor only allows `frame-ancestors` from the backend host, so `/player` on a
+gallery host 307-redirects to `BASE_URL`. Repo
 URLs must be `https://github.com/<owner>/<repo>` with the owner on `GALLERY_REPO_ALLOWLIST`
 (default `asbl/`); `file://` is only accepted with `GALLERY_ALLOW_FILE_URLS=1` (tests). Limits:
 `GALLERY_MAX_FILES`, `GALLERY_MAX_TOTAL_BYTES`, `GALLERY_CLONE_TIMEOUT`,

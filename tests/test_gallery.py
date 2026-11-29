@@ -125,6 +125,8 @@ def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
     # damit das Editor-Iframe nicht an frame-ancestors scheitert; auf dem Backend-Host rendert es.
     r = gclient.get("/player?public=mein-beispiel", headers={"host": "gallery.miniworlds.opencoding.de"}, follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "http://test/player?public=mein-beispiel"
+    r = gclient.get("/player?public=mein-beispiel", headers={"host": "127.0.0.1:8199"}, follow_redirects=False)
+    assert r.status_code == 200  # andere Hosts (lokal, Tests) werden nicht umgeleitet
     r = gclient.get("/player?public=mein-beispiel", headers={"host": "test"})
     assert r.status_code == 200 and "editor-preview" in r.text
     # ungültiger Slug: 404 ohne Redirect
