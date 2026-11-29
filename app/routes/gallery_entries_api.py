@@ -252,6 +252,7 @@ def _create_github_entry(db: Session, settings: Settings, teacher: User, body: C
         finally:
             shutil.rmtree(clone_dir, ignore_errors=True)
     db.add(entry)
+    db.flush()  # ID vor dem Audit-Log vergeben, damit target=gallery:<id> stimmt
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_imported" if body.mode == "import" else "gallery_linked",
               target=f"gallery:{entry.id}", meta={"slug": slug, "repo": url, "mode": body.mode, "commit": entry.commit_sha})
     return entry
