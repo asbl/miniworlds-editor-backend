@@ -12,7 +12,7 @@ from ..config import Settings
 from ..deps import get_db, get_settings, require_admin, require_csrf
 from ..models import ApiKey, AuditLog, MediaAsset, PasswordReset, Project, Save, Session as DbSession, Submission, SubmissionVersion, TaskAssignment, TeacherInvite, User, aware, utcnow
 from ..security import gen_code, hash_code
-from ..services import serialize_project
+from ..services import project_stats, serialize_project
 from ..yearly import get_setting, set_setting
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin), Depends(require_csrf)])
@@ -217,7 +217,8 @@ def _delete_project_rows(db: Session, p: Project, settings: Settings | None = No
 @router.get("/projects")
 def list_all_projects(db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     rows = db.query(Project).order_by(Project.id).all()
-    return {"projects": [serialize_project(db, p, settings, with_code=True) for p in rows]}
+    stats = project_stats(db, rows)
+    return {"projects": [serialize_project(db, p, settings, with_code=True, stats=stats) for p in rows]}
 
 
 # ---------- Audit ----------

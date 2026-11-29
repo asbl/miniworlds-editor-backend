@@ -137,6 +137,15 @@ def require_csrf(request: Request, db: Session = Depends(get_db)) -> None:
         raise HTTPException(403, "CSRF-Token fehlt oder ist ungültig")
 
 
+def _load_student_project(db: Session, pid: int, code_prefix: str) -> Project:
+    """DB-Prüfungen für Schüler-Tokens (läuft im Threadpool, nicht im Eventloop)."""
+    project = db.get(Project, pid)
+    if not project or not hmac.compare_digest(student_binding(db, project)[:16], code_prefix):
+        raise HTTPException(401, "Token passt nicht mehr zum Code (Code wurde geändert?)")
+    require_active_code(db, project)
+    return project
+
+
 async def get_student_project(request: Request, db: Session = Depends(get_db)):
     """Schüler-Authentifizierung per signiertem Bearer-Token (an Code-Hash gebunden)."""
     auth = request.headers.get("Authorization", "")
@@ -147,8 +156,5 @@ async def get_student_project(request: Request, db: Session = Depends(get_db)):
     settings = request.app.state.settings
     lock = project_write_lock(settings, int(payload["pid"])) if request.method in {"POST", "PUT", "PATCH", "DELETE"} else nullcontext()
     async with lock:
-        project = await run_in_threadpool(db.get, Project, int(payload["pid"]))
-        if not project or not hmac.compare_digest(student_binding(db, project)[:16], str(payload["ch"])):
-            raise HTTPException(401, "Token passt nicht mehr zum Code (Code wurde geändert?)")
-        require_active_code(db, project)
+        project = await run_in_threadpool(_load_student_project, db, int(payload["pid"]), str(payload["ch"]))
         yield project

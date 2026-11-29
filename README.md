@@ -173,6 +173,22 @@ so the example is imported as a local, editable project there. `GET /api/public/
 public, CORS-enabled for the configured editor origins and rate limited per IP; link-only entries
 have no snapshot and therefore no play/edit buttons.
 
+## Datenbank und Sperren
+
+Die komplette Backend-Datenbank ist eine einzelne dateibasierte SQLite-Datenbank
+(`DATABASE_URL`, in Produktion `sqlite:////data/app.db`); Medien und Git-Verläufe
+liegen daneben im Dateisystem. SQLite läuft im WAL-Modus mit `busy_timeout`, damit
+lesende Werkzeug-Abfragen und schreibende Schüler-Saves einander nicht blockieren.
+Die Hot-Path-Fremdschlüssel sind indiziert — auch in bestehenden Datenbanken über
+die idempotenten Migrationen. Teacher-Listen laden Statistiken gebündelt statt mit
+einer Query je Abgabe.
+
+Der globale Exklusiv-Lock bleibt Sicherungen, Wartung und klassenweiten Aktionen
+vorbehalten. GitHub-Imports laufen unter einem eigenen Import-Lock (nur unter
+shared Lock), und die Sicherung kopiert unter dem Lock nur Datenbank und Dateien;
+Hashing, ZIP und Wiederherstellungsprüfung folgen danach. Uploads laufen im
+Threadpool und blockieren den Eventloop nicht.
+
 ## Compatibility and updates
 
 `GET /api/compatibility` reports API ranges, required frontend capabilities and the built revision.

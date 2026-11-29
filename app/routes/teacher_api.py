@@ -39,6 +39,7 @@ from ..services import (
     default_quota,
     delete_project_cascade,
     project_media_dir,
+    project_stats,
     quota_cap,
     serialize_project,
 )
@@ -178,7 +179,8 @@ def list_projects(course_id: int | None = None, with_code: bool = False, teacher
         owned_course(db, teacher.id, course_id)
         query = query.filter_by(course_id=course_id)
     rows = query.order_by(Project.id).all()
-    return {"projects": [serialize_project(db, p, settings, with_code) for p in rows], "storage_policy": storage_policy(settings),
+    stats = project_stats(db, rows)
+    return {"projects": [serialize_project(db, p, settings, with_code, stats=stats) for p in rows], "storage_policy": storage_policy(settings),
             "code_defaults": {"readonly_days": settings.code_readonly_days}}
 
 
@@ -424,18 +426,25 @@ def fork_project(pid: int, teacher: User = Depends(require_teacher), db: Session
 def _export_rows(db: Session, teacher: User, settings: Settings) -> list[list]:
     header = ["Code", "Projekt-ID", "Erstellt", "Quota-Bytes", "Genutzt-Bytes", "Read-Only", "Öffentlich (Slug)", "Aufgaben zugewiesen"]
     rows = [header]
-    for p in db.query(Project).filter_by(teacher_id=teacher.id).order_by(Project.id).all():
-        sr = db.query(ShareRequest).filter_by(project_id=p.id, status="approved").order_by(ShareRequest.id.desc()).first()
+    projects = db.query(Project).filter_by(teacher_id=teacher.id).order_by(Project.id).all()
+    stats = project_stats(db, projects)
+    shares = {}
+    if projects:
+        for pid, slug in db.query(ShareRequest.project_id, ShareRequest.slug).filter(
+            ShareRequest.project_id.in_([p.id for p in projects]), ShareRequest.status == "approved"
+        ).order_by(ShareRequest.id):
+            shares[pid] = slug  # letzte Freigabe gewinnt (wie zuvor id.desc().first())
+    for p in projects:
         rows.append(
             [
                 decrypt_code(p.code_enc, settings.secret_key),
                 p.id,
                 p.created_at.isoformat() if p.created_at else "",
                 p.quota_bytes,
-                compute_used_bytes(db, p),
+                compute_used_bytes(db, p, stats),
                 "ja" if p.read_only else "nein",
-                sr.slug if sr and sr.slug else "",
-                db.query(TaskAssignment).filter_by(project_id=p.id).count(),
+                shares.get(p.id) or "",
+                stats["tasks"].get(p.id, 0),
             ]
         )
     return rows

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 import secrets
 import shutil
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -40,6 +42,23 @@ teacher_router = APIRouter(prefix="/api/teacher/gallery-entries", tags=["gallery
 admin_router = APIRouter(prefix="/api/admin/gallery-entries", tags=["admin-gallery-entries"], dependencies=[Depends(require_admin), Depends(require_csrf)])
 
 MAX_LIMIT = 100
+
+
+@contextmanager
+def _import_lock(settings: Settings):
+    """Serialize Git-Imports, ohne den globalen Schreiblock zu blockieren.
+
+    `git ls-remote`/`fetch` können Sekunden bis Minuten dauern. Unter dem
+    globalen Sperr-Exklusiv-Lock würden in dieser Zeit alle Schüler-Saves,
+    Logins und die Wartung stehen. Der eigene Lock schützt nur Importe
+    voreinander; der kurze DB-Commit läuft weiterhin unter der globalen
+    (shared) Sperre.
+    """
+    root = Path(settings.git_root)
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".gallery-import.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = False, public: bool = False) -> dict:
@@ -335,15 +354,18 @@ def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = 
                        license=item["license"] or None)
     # repo_path bleibt leer: Das Einzel-Repo enthält das Beispiel an der Wurzel
     # (item["path"] ist nur die Lage des Submoduls im Meta-Repository).
-    entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        from sqlalchemy.exc import IntegrityError
-        if isinstance(sys.exc_info()[1], IntegrityError):
-            raise HTTPException(409, "Slug bereits vergeben") from None
-        raise
+    with _import_lock(settings):
+        entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
+        # Der Commit gehört in den Import-Lock: sonst können zwei Imports mit
+        # gleichem Slug beide Dateien schreiben, bevor der zweite scheitert.
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            from sqlalchemy.exc import IntegrityError
+            if isinstance(sys.exc_info()[1], IntegrityError):
+                raise HTTPException(409, "Slug bereits vergeben") from None
+            raise
     return {"entry": _serialize(db, entry, settings, detail=True)}
 
 
@@ -352,15 +374,16 @@ def create_gallery_entry(body: CreateIn, request: Request, teacher: User = Depen
     if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
         raise HTTPException(429, "Zu viele Importe — bitte später erneut versuchen.")
     name_hint = (body.title or "").strip() or (body.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")) or "beispiel"
-    entry = _create_github_entry(db, settings, teacher, body, repo_url=body.repo_url, repo_path=body.repo_path, commit_sha=body.commit_sha, name_hint=name_hint)
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        from sqlalchemy.exc import IntegrityError
-        if isinstance(sys.exc_info()[1], IntegrityError):
-            raise HTTPException(409, "Slug bereits vergeben") from None
-        raise
+    with _import_lock(settings):
+        entry = _create_github_entry(db, settings, teacher, body, repo_url=body.repo_url, repo_path=body.repo_path, commit_sha=body.commit_sha, name_hint=name_hint)
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            from sqlalchemy.exc import IntegrityError
+            if isinstance(sys.exc_info()[1], IntegrityError):
+                raise HTTPException(409, "Slug bereits vergeben") from None
+            raise
     return {"entry": _serialize(db, entry, settings, detail=True)}
 
 
@@ -433,59 +456,62 @@ def hide_entry(eid: int, teacher: User = Depends(require_teacher), db: Session =
 @teacher_router.post("/{eid}/refresh")
 def refresh_entry(eid: int, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """Holt den neuesten Stand des GitHub-Repos; antwortet mit der Diff-Liste."""
-    e = _owned_entry(db, teacher, eid)
-    if e.source_type != "github" or e.mode != "import" or not e.snapshot_id or not e.import_project_id:
-        raise HTTPException(409, "Nur importierte GitHub-Einträge können aktualisiert werden")
     if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
         raise HTTPException(429, "Zu viele Importe — bitte später erneut versuchen.")
-    snap = db.get(Snapshot, e.snapshot_id)
-    if not snap:
-        raise HTTPException(409, "Snapshot nicht mehr vorhanden")
-    new_sha = ls_remote_head(e.repo_url, settings)
-    if new_sha == e.commit_sha:
-        return {"changed": [], "commit_sha": e.commit_sha, "version": snap.version}
-    clone_dir = temp_clone_dir(settings)
-    try:
-        actual = clone_checkout(e.repo_url, clone_dir, new_sha, settings)
-        ex = read_example(clone_dir, e.repo_path, settings)
-    finally:
-        shutil.rmtree(clone_dir, ignore_errors=True)
-    changed = diff_manifests(e.files_manifest, ex.manifest)
-    p = db.get(Project, e.import_project_id)
-    if not p:
-        raise HTTPException(409, "Import-Projekt nicht mehr vorhanden")
-    refreeze_snapshot(db, settings, snap, p, ex, e.repo_url, e.license or ex.license or "siehe GitHub-Repo")
-    e.commit_sha = actual
-    e.files_manifest = json.dumps(ex.manifest, ensure_ascii=False)
-    if not e.description:
-        e.description = ex.description[:4000]
-    e.cover_asset_id = first_image_asset_id(snap)
-    if changed:  # Screenshot zeigt den alten Stand
-        e.screenshot, e.screenshot_mime, e.screenshot_at = None, "", None
-    e.updated_at = utcnow()
-    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_refreshed", target=f"gallery:{e.id}",
-              meta={"slug": e.slug, "commit": actual, "changed": len(changed)})
-    db.commit()
-    return {"changed": changed, "commit_sha": actual, "version": snap.version}
+    with _import_lock(settings):
+        # Erst nach dem Lock lesen: parallele Refreshs dürfen keinen veralteten
+        # commit_sha/files_manifest sehen und dieselbe Version zweimal anlegen.
+        e = _owned_entry(db, teacher, eid)
+        if e.source_type != "github" or e.mode != "import" or not e.snapshot_id or not e.import_project_id:
+            raise HTTPException(409, "Nur importierte GitHub-Einträge können aktualisiert werden")
+        snap = db.get(Snapshot, e.snapshot_id)
+        if not snap:
+            raise HTTPException(409, "Snapshot nicht mehr vorhanden")
+        new_sha = ls_remote_head(e.repo_url, settings)
+        if new_sha == e.commit_sha:
+            return {"changed": [], "commit_sha": e.commit_sha, "version": snap.version}
+        clone_dir = temp_clone_dir(settings)
+        try:
+            actual = clone_checkout(e.repo_url, clone_dir, new_sha, settings)
+            ex = read_example(clone_dir, e.repo_path, settings)
+        finally:
+            shutil.rmtree(clone_dir, ignore_errors=True)
+        changed = diff_manifests(e.files_manifest, ex.manifest)
+        p = db.get(Project, e.import_project_id)
+        if not p:
+            raise HTTPException(409, "Import-Projekt nicht mehr vorhanden")
+        refreeze_snapshot(db, settings, snap, p, ex, e.repo_url, e.license or ex.license or "siehe GitHub-Repo")
+        e.commit_sha = actual
+        e.files_manifest = json.dumps(ex.manifest, ensure_ascii=False)
+        if not e.description:
+            e.description = ex.description[:4000]
+        e.cover_asset_id = first_image_asset_id(snap)
+        if changed:  # Screenshot zeigt den alten Stand
+            e.screenshot, e.screenshot_mime, e.screenshot_at = None, "", None
+        e.updated_at = utcnow()
+        log_audit(db, "teacher", f"user:{teacher.id}", "gallery_refreshed", target=f"gallery:{e.id}",
+                  meta={"slug": e.slug, "commit": actual, "changed": len(changed)})
+        db.commit()
+        return {"changed": changed, "commit_sha": actual, "version": snap.version}
 
 
-async def _read_image(file: UploadFile, settings: Settings) -> tuple[bytes, str]:
+def _read_image(file: UploadFile, settings: Settings) -> tuple[bytes, str]:
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_MEDIA or not ALLOWED_MEDIA[ext][0].startswith("image/"):
         raise HTTPException(400, "Nur Bilddateien erlaubt: " + ", ".join(sorted(k for k, v in ALLOWED_MEDIA.items() if v[0].startswith("image/"))))
-    head = await file.read(16)
+    head = file.file.read(16)
     if not check_media_head(head, ext):
         raise HTTPException(400, "Dateiinhalt passt nicht zum Typ (Magic-Bytes-Prüfung)")
-    content = head + await file.read(settings.gallery_cover_max_bytes + 1)
+    content = head + file.file.read(settings.gallery_cover_max_bytes + 1)
     if len(content) > settings.gallery_cover_max_bytes:
         raise HTTPException(413, f"Bild zu groß (max {settings.gallery_cover_max_bytes // 1048576} MB)")
     return content, ALLOWED_MEDIA[ext][0]
 
 
 @teacher_router.post("/{eid}/cover")
-async def upload_cover(eid: int, request: Request, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+def upload_cover(eid: int, request: Request, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     e = _owned_entry(db, teacher, eid)
-    content, mime = await _read_image(file, settings)
+    content, mime = _read_image(file, settings)
     e.cover = content
     e.cover_mime = mime
     e.updated_at = utcnow()
@@ -495,10 +521,10 @@ async def upload_cover(eid: int, request: Request, file: UploadFile = File(...),
 
 
 @teacher_router.post("/{eid}/screenshot")
-async def upload_screenshot(eid: int, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+def upload_screenshot(eid: int, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """Automatisches Vorschaubild aus scripts/gallery_screenshots.py; ein eigenes Cover bleibt vorrangig."""
     e = _owned_entry(db, teacher, eid)
-    content, mime = await _read_image(file, settings)
+    content, mime = _read_image(file, settings)
     if mime != "image/png":
         raise HTTPException(400, "Screenshot muss ein PNG sein")
     e.screenshot, e.screenshot_mime, e.screenshot_at = content, mime, utcnow()

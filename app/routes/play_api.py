@@ -560,7 +560,7 @@ def _update_editor_media(db, p, name, content):
 
 
 @router.post("/play/media")
-async def upload_media(
+def upload_media(
     request: Request,
     file: UploadFile = File(...),
     license: str = Form(""),
@@ -577,10 +577,12 @@ async def upload_media(
     if ext not in ALLOWED_MEDIA:
         raise HTTPException(400, f"Dateityp nicht erlaubt: {ext or '(keine Endung)'} — erlaubt: {', '.join(sorted(ALLOWED_MEDIA))}")
     mime = ALLOWED_MEDIA[ext][0]
-    head = await file.read(16)
+    # Sync-Endpoint: FastAPI führt ihn im Threadpool aus. DB, Datei und Git
+    # blockieren damit nicht den Eventloop (und nicht den Lock-Spin-Loop).
+    head = file.file.read(16)
     if not check_media_head(head, ext):
         raise HTTPException(400, "Dateiinhalt passt nicht zum Typ (Magic-Bytes-Prüfung)")
-    content = head + await file.read(MAX_MEDIA_FILE_BYTES + 1)
+    content = head + file.file.read(MAX_MEDIA_FILE_BYTES + 1)
     if len(content) > MAX_MEDIA_FILE_BYTES:
         raise HTTPException(413, f"Datei zu groß (max {MAX_MEDIA_FILE_BYTES // 1048576} MB)")
     used = compute_used_bytes(db, p)
