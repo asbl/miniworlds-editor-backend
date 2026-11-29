@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
+from app.models import AuditLog
 
 from .conftest import auth, create_project, login, make_teacher, student_token
 
@@ -94,6 +95,17 @@ def test_link_only_entry(gclient, gteacher, tmp_path):
     # interne Lehrer-ID nicht öffentlich
     assert "published_by" not in r.json()["entry"]
     assert all("published_by" not in e for e in gclient.get("/api/gallery").json()["entries"])
+
+
+def test_audit_log_target_has_entry_id(gclient, gteacher, gapp, tmp_path):
+    url = make_repo(tmp_path)
+    r = post_entry(gclient, gteacher, url, mode="link", slug="audit-target", title="Audit")
+    assert r.status_code == 200, r.text
+    eid = r.json()["entry"]["id"]
+    with gapp.state.SessionLocal() as db:
+        rows = db.query(AuditLog).filter_by(action="gallery_linked").all()
+    assert rows, "kein Audit-Eintrag geschrieben"
+    assert all(row.target == f"gallery:{eid}" for row in rows), [row.target for row in rows]
 
 
 def test_symlink_in_repo_rejected(gclient, gteacher, tmp_path):
