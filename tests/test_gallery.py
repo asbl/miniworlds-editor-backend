@@ -308,6 +308,23 @@ def test_launch_page_and_gallery_html(gclient, gteacher):
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60" and "g-grid" in r.text
 
 
+def test_gallery_hosts_show_gallery_at_root(gclient):
+    # Die Galerie-Subdomain (und ihre deutsche Alias-Schreibweise) darf nicht zum Editor weiterleiten.
+    for host in ("gallery.miniworlds.opencoding.de", "gallerie.miniworlds.opencoding.de",
+                 "GALLERIE.miniworlds.opencoding.de:443"):
+        r = gclient.get("/", headers={"host": host}, follow_redirects=False)
+        assert r.status_code == 200 and "g-grid" in r.text, (host, r.status_code, r.headers.get("location"))
+        assert "weitergeleitet" not in r.text.lower()
+
+
+def test_gallery_hosts_setting(gsettings):
+    assert gsettings.gallery_hosts() == {
+        "gallery.miniworlds.opencoding.de", "gallerie.miniworlds.opencoding.de"}
+    gsettings.gallery_host_aliases = " galerie.example.org:8443 , ,another.example.org "
+    assert gsettings.gallery_hosts() == {
+        "gallery.miniworlds.opencoding.de", "galerie.example.org", "another.example.org"}
+
+
 def test_backfill_creates_hidden_entries(gclient, gteacher):
     p = create_project(gclient, gteacher)[0]
     token = student_token(gclient, p["code"])

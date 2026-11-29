@@ -33,6 +33,7 @@ class Settings:
     lti_bridge_secret: str = ""  # gemeinsamer Schlüssel mit dem LTI-Dienst (kennt sonst niemand)
     api_key_rate_per_minute: int = 120  # Anfragen je Schlüssel und Minute
     gallery_url: str = "https://gallery.miniworlds.opencoding.de"  # öffentliche Galerie-Subdomain
+    gallery_host_aliases: str = "gallerie.miniworlds.opencoding.de"  # weitere Hosts, die die Galerie zeigen (kommagetrennt)
     launch_host: str = "miniworlds.opencoding.de"  # Host, auf dem GET / die Launch-Page zeigt
     docs_url: str = "https://github.com/asbl/miniworlds"  # Doku-Link der Launch-Page
     gallery_catalog_url: str = "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"
@@ -43,6 +44,17 @@ class Settings:
     gallery_clone_timeout: int = 120  # Sekunden für git-Operationen beim Import
     gallery_imports_per_hour: int = 20  # Importe je Lehrkraft und Stunde
     gallery_cover_max_bytes: int = 5 * 1024 * 1024  # manuelles Galerie-Cover
+
+    def gallery_hosts(self) -> set[str]:
+        """Hosts, auf denen GET / die Galerie zeigt (kanonischer Host + Aliase)."""
+        from urllib.parse import urlsplit
+        hosts = {urlsplit(self.gallery_url).hostname or ""}
+        for alias in self.gallery_host_aliases.split(","):
+            alias = alias.strip().lower().split(":")[0]
+            if alias:
+                hosts.add(alias)
+        hosts.discard("")
+        return hosts
 
     def validate(self) -> None:
         from urllib.parse import urlsplit
@@ -107,6 +119,7 @@ def load_settings() -> Settings:
         api_key_retention_days=int(os.environ.get("API_KEY_RETENTION_DAYS", "30")),
         api_key_rate_per_minute=int(os.environ.get("API_KEY_RATE_PER_MINUTE", "120")),
         gallery_url=os.environ.get("GALLERY_URL", "https://gallery.miniworlds.opencoding.de"),
+        gallery_host_aliases=os.environ.get("GALLERY_HOST_ALIASES", "gallerie.miniworlds.opencoding.de"),
         launch_host=os.environ.get("LAUNCH_HOST", "miniworlds.opencoding.de"),
         docs_url=os.environ.get("DOCS_URL", "https://github.com/asbl/miniworlds"),
         gallery_catalog_url=os.environ.get("GALLERY_CATALOG_URL", "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"),
