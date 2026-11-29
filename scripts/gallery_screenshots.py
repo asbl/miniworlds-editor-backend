@@ -15,6 +15,15 @@ import sys
 import time
 
 BOOT_TIMEOUT_MS = 180_000  # Pyodide und miniworlds werden beim ersten Mal geladen
+# Anzahl verschiedener Farben, grob abgetastet; 1 = noch nichts bzw. nur eine leere Fläche.
+COLORS_JS = """c => {
+  const o = document.createElement('canvas'); o.width = o.height = 64;
+  const x = o.getContext('2d'); x.drawImage(c, 0, 0, 64, 64);
+  const d = x.getImageData(0, 0, 64, 64).data, seen = new Set();
+  for (let i = 0; i < d.length; i += 4) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+  return seen.size;
+}"""
+DRAW_TIMEOUT_S = 60
 
 
 def pending(entries: list[dict], force: bool, slug: str | None) -> list[dict]:
@@ -35,11 +44,13 @@ def capture(browser, url: str, wait_ms: int) -> bytes:
         frame.locator(".toolbar .run").click()
         world = frame.locator("canvas.world-canvas")
         console = frame.locator(".console-lines")
-        # Vor dem ersten Bild ist die Zeichenfläche 1×1 Pixel groß.
-        deadline = time.monotonic() + BOOT_TIMEOUT_MS / 1000
-        while not (world.count() and world.evaluate("c => c.width > 1 && c.height > 1")):
-            if "Traceback" in " ".join(console.all_inner_texts()) or time.monotonic() > deadline:
-                raise RuntimeError("Programm zeigt keine Welt (Fehler oder Zeitüberschreitung)")
+        # Die Zeichenfläche ist schon vor dem ersten Bild da (schwarz): auf Inhalt warten.
+        deadline = time.monotonic() + DRAW_TIMEOUT_S
+        while not (world.count() and world.evaluate(COLORS_JS) > 1):
+            if "Traceback" in " ".join(console.all_inner_texts()):
+                raise RuntimeError("Programm ist mit einem Fehler beendet worden")
+            if time.monotonic() > deadline:
+                raise RuntimeError("Welt bleibt leer (einfarbig)")
             page.wait_for_timeout(500)
         page.wait_for_timeout(wait_ms)
         if "Traceback" in " ".join(console.all_inner_texts()):
