@@ -19,8 +19,9 @@ TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templa
 
 @router.get("/", include_in_schema=False)
 def index(request: Request, settings: Settings = Depends(get_settings)):
-    # Auf dem Launch-Host (miniworlds.opencoding.de) die Launch-Page zeigen;
-    # auf dem Backend-Host bleibt / die Weiterleitung zum Editor.
+    # Auf dem Launch-Host (miniworlds.opencoding.de) die Launch-Page zeigen,
+    # auf den Galerie-Hosts die Galerie — nicht die Weiterleitung zum Editor.
+    # Nur der Backend-Host behält / als Weiterleitung zum Editor.
     host = (request.headers.get("host") or "").split(":")[0].lower()
     if host and host == settings.launch_host.lower():
         return TEMPLATES.TemplateResponse(request, "launch.html", {
@@ -30,6 +31,8 @@ def index(request: Request, settings: Settings = Depends(get_settings)):
             "docs_url": settings.docs_url,
             "teacher_url": settings.base_url.rstrip("/") + "/teacher",
         })
+    if host and host in settings.gallery_hosts():
+        return TEMPLATES.TemplateResponse(request, "gallery.html", {"page": "gallery"})
     return RedirectResponse("/play")
 
 

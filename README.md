@@ -118,13 +118,15 @@ teacher cookies or tokens.
 ## Launch page and gallery subdomain
 
 `miniworlds.opencoding.de` serves a static launch page (editor, gallery, docs, teacher login) when
-`GET /` arrives with `Host: miniworlds.opencoding.de` (`LAUNCH_HOST`); on the backend host `/`
-still redirects to `/play`. `gallery.miniworlds.opencoding.de` (also reachable as `gallerie.miniworlds.opencoding.de`,
-`GALLERY_URL` holds the canonical address) serves the public
-gallery `/gallery` plus `GET /api/gallery` (search, category/source filters, sort, pagination;
-published entries only, `Cache-Control: public, max-age=60`). All hosts are routed to the same
-container via Traefik labels in `deploy/compose.yml` — add the DNS records
-(`miniworlds`, `gallery`, `gallerie` under `miniworlds.opencoding.de`) to the same server.
+`GET /` arrives with `Host: miniworlds.opencoding.de` (`LAUNCH_HOST`). On the gallery hosts
+`GET /` shows the gallery directly (no redirect to the editor); the canonical host comes from
+`GALLERY_URL`, aliases are listed in `GALLERY_HOST_ALIASES` (default
+`gallerie.miniworlds.opencoding.de`). Only on the backend host `/` still redirects to `/play`
+(and from there to the editor). The canonical host serves the public gallery at `/gallery` plus
+`GET /api/gallery` (search, category/source filters, sort, pagination; published entries only,
+`Cache-Control: public, max-age=60`). All hosts are routed to the same container via Traefik
+labels in `deploy/compose.yml` — add the DNS records (`miniworlds`, `gallery`, `gallerie` under
+`miniworlds.opencoding.de`) to the same server.
 
 Gallery entries (`gallery_entries`) reference either a frozen snapshot (student share approved by
 a teacher via `POST /api/teacher/share-requests/{id}/feature`, shown with an alias only — revoking
