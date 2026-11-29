@@ -27,6 +27,16 @@ the editor never sends teacher cookies. `/play` redirects to the configured `EDI
 Old tab-local unsaved drafts can be exported at `/recover` (linked from the editor code dialog); they are never deleted or sent with access tokens.
 The API names `/api/claim` and `/api/play/*` stay unchanged, as do the database and storage formats.
 
+## Moodle-Link (LTI)
+
+A teacher can create a **reusable** template code (`POST /api/teacher/projects` with
+`access_mode: "moodle_link"`). The code goes into the custom parameters of an external-tool activity; the
+LTI service (see `docs/lti.md` in `miniworlds-editor`) turns each launch into a pseudonymous assertion,
+and `POST /api/play/lti-bind` exchanges it: a known pseudonym opens the existing project, a new one gets
+a copy. Answers are identical to `/api/claim`, so the editor follows the same path. Only a hash of the
+pseudonym is stored — no names, no Moodle identifiers. Requires `LTI_BRIDGE_SECRET`, shared **only**
+with the LTI service; without it the route answers 503. Capability: `lti-bind`.
+
 Teacher, submitted-version and public previews embed the real editor with `?embed=1`.
 Only a checked snapshot of project files is sent by `postMessage`, to the exact editor origin.
 The frontend must declare `read-only-preview` before receiving files. Teacher cookies and tokens

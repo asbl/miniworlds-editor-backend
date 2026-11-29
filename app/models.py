@@ -130,7 +130,11 @@ class Project(Base):
 
 
 class TemplateCode(Base):
-    """Einmaliger Zugang zum Erstellen einer eigenen Kopie, kein Zugang zum Original."""
+    """Zugang zum Erstellen einer eigenen Kopie, kein Zugang zum Original.
+
+    Einmalig verfällt der Code beim ersten Einlösen; wiederverwendbare Codes (`reusable`) sind für den
+    Moodle-Link gedacht und werden über `/api/play/lti-bind` je Pseudonym genau einmal wirksam.
+    """
     __tablename__ = "template_codes"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -138,6 +142,17 @@ class TemplateCode(Base):
     code_enc: Mapped[str] = mapped_column(String(512))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reusable: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ExternalBinding(Base):
+    """Verbindet ein Pseudonym des LTI-Dienstes mit einem Projekt: keine Namen, keine Moodle-Kennung."""
+    __tablename__ = "external_bindings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    link_id: Mapped[int] = mapped_column(ForeignKey("template_codes.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class CodeAttempt(Base):

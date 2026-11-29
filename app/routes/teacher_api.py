@@ -88,7 +88,7 @@ class ProjectCreateIn(BaseModel):
     count: int = Field(default=1, ge=1, le=200)
     course_id: int | None = None
     template_project_id: int | None = None
-    access_mode: str = Field(default="project", pattern="^(project|template_once)$")
+    access_mode: str = Field(default="project", pattern="^(project|template_once|moodle_link)$")
     code_readonly_days: int | None = Field(default=365, ge=1, le=36500)
     code_expires_at: datetime | None = None
     writable_until: datetime | None = None
@@ -105,21 +105,23 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
     """Erzeugt Projekt-Codes. Klartext-Codes werden nur einmalig zurückgegeben (später: GET /projects/{id}/code)."""
     count = body.count
     owned_course(db, teacher.id, body.course_id)
-    if body.access_mode == "template_once":
+    if body.access_mode in ("template_once", "moodle_link"):
         if body.template_project_id is None:
             raise HTTPException(422, "Bitte ein Startprojekt auswählen.")
         source = _owned_project(db, teacher, body.template_project_id)
         if body.course_id is not None and body.course_id != source.course_id:
             raise HTTPException(422, "Vorlagencodes verwenden die Klasse des Startprojekts. Bitte diese Klasse auswählen.")
+        # `moodle_link` bleibt wiederverwendbar: der Code liegt im Moodle-Kurs, je Kind entsteht eine eigene Kopie.
+        reusable = body.access_mode == "moodle_link"
         out = []
         for _ in range(count):
             code = gen_code(16)
-            row = TemplateCode(project_id=source.id, code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key), expires_at=utc_date(body.code_expires_at))
+            row = TemplateCode(project_id=source.id, code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key), expires_at=utc_date(body.code_expires_at), reusable=reusable)
             db.add(row)
             db.flush()
             out.append({"id": row.id, "code": code})
         db.commit()
-        return {"projects": out, "access_mode": "template_once"}
+        return {"projects": out, "access_mode": body.access_mode}
     snapshot, template_tasks = None, []
     if body.template_project_id is not None:
         source = _owned_project(db, teacher, body.template_project_id)

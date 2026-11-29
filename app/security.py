@@ -96,6 +96,28 @@ def verify_student_token(secret: str, token: str) -> dict | None:
         return None
 
 
+def external_key(binding: str) -> str:
+    """Zweite Runde für Pseudonyme des LTI-Dienstes: auch hier steht nur ein Hash."""
+    return hashlib.sha256(("lti-bind\x1f" + binding).encode()).hexdigest()
+
+
+def verify_lti_assertion(secret: str, token: str) -> dict | None:
+    """Prüft die Zusicherung des LTI-Dienstes. Alles steckt im Token selbst (HMAC über base64url-JSON)."""
+    if not secret:
+        return None
+    try:
+        body, sig = token.split(".")
+        expected = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        if int(claims["e"]) < time.time():
+            return None
+        return claims
+    except Exception:
+        return None
+
+
 class RateLimiter:
     """Einfacher In-Memory-Limiter (ausreichend für einen einzelnen Prozess)."""
 

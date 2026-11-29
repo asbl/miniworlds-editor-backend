@@ -25,7 +25,7 @@
     <label>Anzahl <input name="count" type="number" min="1" max="200" value="10" required></label>
     <label>Klasse <select name="course_id" class="course-picker"></select></label>
     <label>Startprojekt <select name="template_project_id" id="starter-project"><option value="">Leeres Projekt</option></select></label>
-    <label>Zugang <select name="access_mode"><option value="project">Projekt öffnen</option><option value="template_once">Vorlage einmalig kopieren</option></select></label>
+    <label>Zugang <select name="access_mode"><option value="project">Projekt öffnen</option><option value="template_once">Vorlage einmalig kopieren</option><option value="moodle_link">Wiederverwendbar (Moodle-Link)</option></select></label>
     <details><summary>Gültigkeit</summary>
       <label class="project-access-field">Bearbeitbar bis <input type="datetime-local" name="writable_until"></label>
       <label class="project-access-field">Tage nach Schreibschutz <input type="number" name="code_readonly_days" min="1" max="36500" value="365"></label>
