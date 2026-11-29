@@ -97,6 +97,14 @@ the ZIP export (`licenses.json`).
 For a class, a one-time template code (`access_mode=template_once`) creates an own copy of
 the example project — including its assigned tasks — when redeemed at `/api/claim`.
 
+Teachers can also publish straight from the editor: the editor menu "Als Beispiel in die
+Galerie stellen" opens `/teacher/offer` in a popup. That page checks the teacher session
+cookie and confirms the role to the editor via `postMessage` (`ready`/`offer` handshake,
+origins limited to `EDITOR_URL`/`FRONTEND_ORIGINS`); the editor then sends the current
+project files, and the popup creates project + task via `POST /api/teacher/offers` and
+optionally publishes both (`/p/<slug>`, `/t/<slug>`). The editor itself never receives
+teacher cookies or tokens.
+
 ## Compatibility and updates
 
 `GET /api/compatibility` reports API ranges, required frontend capabilities and the built revision.

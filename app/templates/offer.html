@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Beispiel aus dem Editor · miniworlds{% endblock %}
+{% block scripts %}<script src="/static/offer.js" defer></script>{% endblock %}
+{% block content %}
+<script type="application/json" id="offer-origins">{{ editor_origins | tojson }}</script>
+<section class="auth-panel" style="width:min(100%,720px)">
+<h2>Beispiel aus dem Editor übernehmen</h2>
+<p id="offer-status" role="status">…</p>
+<p id="offer-login" hidden><a href="/teacher/login?next=/teacher/offer">Zum Lehrer-Login</a></p>
+<form id="offer-form" hidden>
+  <label>Projekttitel <input name="title" required maxlength="120"></label>
+  <p class="muted" id="offer-summary"></p>
+  <details open>
+    <summary>Aufgabe zuweisen (optional)</summary>
+    <label><input type="checkbox" name="with_task"> Aufgabe zum Projekt anlegen</label>
+    <label>Aufgabentitel <input name="task_title" maxlength="255"></label>
+    <label>Beschreibung <textarea name="task_description"></textarea></label>
+    <label>Aufgabenteile (eine Zeile pro Teil; „[x]“ am Zeilenanfang = Checkbox)
+      <textarea name="task_items" placeholder="[x] Spieler bewegt sich mit den Pfeiltasten&#10;Tipp: Schau dir on_key_down im Beispiel an"></textarea></label>
+  </details>
+  <details open>
+    <summary>Veröffentlichen (optional)</summary>
+    <label><input type="checkbox" name="publish_project"> Projekt öffentlich teilen (<code>/p/&lt;slug&gt;</code>)</label>
+    <label>Adresse (optional) <input name="slug" maxlength="60" placeholder="automatisch"></label>
+    <label><input type="checkbox" name="declaration"> Ich versichere, dass das Programm und alle enthaltenen Bilder, Videos und Sounds keine Urheberrechte Dritter verletzen.</label>
+    <label><input type="checkbox" name="publish_task"> Aufgabe in der Galerie veröffentlichen (<code>/t/&lt;slug&gt;</code>, verlinkt auf das Beispiel)</label>
+    <label>Aufgaben-Adresse (optional) <input name="task_slug" maxlength="60" placeholder="automatisch"></label>
+    <label>Anzeigename (optional) <input name="author_alias" maxlength="128"></label>
+    <label>Lizenz <select name="license">
+      <option>plattform-intern (nur kopieren)</option><option>CC BY</option><option>CC BY-SA</option><option>CC0</option>
+    </select></label>
+  </details>
+  <button>Übernehmen</button>
+  <p class="error" id="offer-error" role="alert"></p>
+</form>
+<div id="offer-result" hidden></div>
+</section>
+{% endblock %}

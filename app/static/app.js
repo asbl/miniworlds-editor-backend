@@ -110,7 +110,8 @@
       });
       if (res.status === 200) {
         sessionStorage.setItem("csrf", res.data.csrf);
-        location.href = res.data.role === "admin" ? "/admin" : "/teacher";
+        const next = new URLSearchParams(location.search).get("next");
+        location.href = next && next.startsWith("/") && !next.startsWith("//") ? next : (res.data.role === "admin" ? "/admin" : "/teacher");
       } else {
         el("err").textContent = (res.data && res.data.detail) || "Anmeldung fehlgeschlagen";
       }

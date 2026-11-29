@@ -276,6 +276,26 @@ class TeacherPublishIn(BaseModel):
     publish_tasks: bool = False
 
 
+def publish_project_now(db: Session, settings: Settings, teacher: User, p: Project, slug: str | None = None) -> dict:
+    """Friert den Projektstand als öffentlichen Snapshot ein (ohne Commit).
+    Die Versicherung der Lehrkraft muss der Aufrufer bereits geprüft haben."""
+    existing = (
+        db.query(Snapshot)
+        .join(ShareRequest, Snapshot.share_request_id == ShareRequest.id)
+        .filter(ShareRequest.project_id == p.id, Snapshot.active.is_(True))
+        .first()
+    )
+    if existing:
+        raise HTTPException(409, f"Projekt ist bereits öffentlich unter /p/{existing.slug} — bitte zuerst widerrufen.")
+    slug = _make_slug(db, slug, p.id)
+    sr = ShareRequest(project_id=p.id, status="approved", declaration_version=_declaration_version(db, settings),
+                       slug=slug, decided_at=utcnow(), decided_by=teacher.id)
+    db.add(sr)
+    db.flush()
+    snap = _freeze_snapshot(db, settings, p, slug, sr)
+    return {"ok": True, "slug": slug, "url": f"/p/{slug}", "player_url": f"/player?public={slug}", "snapshot_id": snap.id}
+
+
 @teacher_router.post("/projects/{pid}/publish")
 def teacher_publish_project(
     pid: int,
@@ -289,31 +309,18 @@ def teacher_publish_project(
     p = _owned_project(db, teacher, pid)
     if not body.declaration_accepted:
         raise HTTPException(400, "Die Versicherung muss bestätigt werden")
-    existing = (
-        db.query(Snapshot)
-        .join(ShareRequest, Snapshot.share_request_id == ShareRequest.id)
-        .filter(ShareRequest.project_id == p.id, Snapshot.active.is_(True))
-        .first()
-    )
-    if existing:
-        raise HTTPException(409, f"Projekt ist bereits öffentlich unter /p/{existing.slug} — bitte zuerst widerrufen.")
-    slug = _make_slug(db, body.slug, p.id)
-    sr = ShareRequest(project_id=p.id, status="approved", declaration_version=_declaration_version(db, settings),
-                       slug=slug, decided_at=utcnow(), decided_by=teacher.id)
-    db.add(sr)
-    db.flush()
-    snap = _freeze_snapshot(db, settings, p, slug, sr)
+    result = publish_project_now(db, settings, teacher, p, body.slug)
     tasks_out = []
     if body.publish_tasks:
         for a in db.query(TaskAssignment).filter_by(project_id=p.id).order_by(TaskAssignment.id).all():
             t = db.get(Task, a.task_id)
             if t and t.teacher_id == teacher.id:
-                pt = publish_task_record(db, teacher, t, example_slug=slug)
+                pt = publish_task_record(db, teacher, t, example_slug=result["slug"])
                 tasks_out.append({"task_id": t.id, "title": t.title, "slug": pt.slug, "url": f"/t/{pt.slug}", "version": pt.version, "example_slug": pt.example_slug})
     log_audit(db, "teacher", f"user:{teacher.id}", "share_published", target=f"project:{pid}",
-              meta={"slug": slug, "snapshot": snap.id, "tasks": [x["task_id"] for x in tasks_out]})
+              meta={"slug": result["slug"], "snapshot": result["snapshot_id"], "tasks": [x["task_id"] for x in tasks_out]})
     db.commit()
-    return {"ok": True, "slug": slug, "url": f"/p/{slug}", "player_url": f"/player?public={slug}", "snapshot_id": snap.id, "tasks": tasks_out}
+    return {**result, "tasks": tasks_out}
 
 
 # ---------- Admin ----------
