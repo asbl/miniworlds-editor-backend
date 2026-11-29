@@ -299,6 +299,31 @@ def test_catalog_and_from_catalog(gclient, gteacher, tmp_path, gsettings):
     assert gclient.post("/api/teacher/gallery-entries/from-catalog", json={"name": "unbekannt"}, headers={"X-CSRF-Token": gteacher}).status_code == 404
 
 
+def test_bulk_from_catalog_idempotent(gclient, gteacher, tmp_path, gsettings):
+    url = make_repo(tmp_path)
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path / "exrepo", capture_output=True, text=True).stdout.strip()
+    catalog = {"examples": [
+        {"name": "beispiel-alpha", "category": "test", "path": "examples/test/alpha", "repo_url": url, "commit": sha, "license": "CC0"},
+        {"name": "beispiel-beta", "category": "test", "path": "examples/test/beta", "repo_url": url, "commit": sha, "license": "CC0"},
+    ]}
+    cat_file = tmp_path / "gallery.json"
+    cat_file.write_text(json.dumps(catalog))
+    gsettings.gallery_catalog_url = "file://" + str(cat_file)
+    r = gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "link"}, headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["created"]) == 2 and body["failed"] == [] and body["skipped"] == []
+    slugs = {x["slug"] for x in body["created"]}
+    assert slugs == {"beispiel-alpha", "beispiel-beta"}
+    # öffentlich sichtbar
+    assert gclient.get("/api/gallery").json()["total"] == 2
+    # idempotent: zweiter Lauf überspringt beide
+    r = gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "link"}, headers={"X-CSRF-Token": gteacher})
+    assert len(r.json()["skipped"]) == 2 and r.json()["created"] == []
+    # ungültiger Modus
+    assert gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "egal"}, headers={"X-CSRF-Token": gteacher}).status_code == 400
+
+
 def test_launch_page_and_gallery_html(gclient, gteacher):
     r = gclient.get("/", headers={"host": "miniworlds.opencoding.de"})
     assert r.status_code == 200 and "editor.opencoding.de" in r.text and "gallery.miniworlds.opencoding.de" in r.text

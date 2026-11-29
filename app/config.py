@@ -40,7 +40,7 @@ class Settings:
     gallery_max_files: int = 2000  # Dateilimit pro importiertem Beispiel
     gallery_max_total_bytes: int = 50 * 1024 * 1024  # Gesamtlimit pro importiertem Beispiel
     gallery_clone_timeout: int = 120  # Sekunden für git-Operationen beim Import
-    gallery_imports_per_hour: int = 20  # Importe je Lehrkraft und Stunde
+    gallery_imports_per_hour: int = 100  # Importe je Lehrkraft und Stunde (Bulk-Import des Katalogs inklusive)
     gallery_cover_max_bytes: int = 5 * 1024 * 1024  # manuelles Galerie-Cover
 
     def validate(self) -> None:
@@ -114,7 +114,7 @@ def load_settings() -> Settings:
         gallery_max_files=int(os.environ.get("GALLERY_MAX_FILES", "2000")),
         gallery_max_total_bytes=int(os.environ.get("GALLERY_MAX_TOTAL_BYTES", str(50 * 1024 * 1024))),
         gallery_clone_timeout=int(os.environ.get("GALLERY_CLONE_TIMEOUT", "120")),
-        gallery_imports_per_hour=int(os.environ.get("GALLERY_IMPORTS_PER_HOUR", "20")),
+        gallery_imports_per_hour=int(os.environ.get("GALLERY_IMPORTS_PER_HOUR", "100")),
         gallery_cover_max_bytes=int(os.environ.get("GALLERY_COVER_MAX_BYTES", str(5 * 1024 * 1024))),
     )
     settings.validate()

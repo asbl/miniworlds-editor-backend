@@ -264,6 +264,41 @@ class FromCatalogIn(BaseModel):
     status: str = "published"
 
 
+class BulkIn(BaseModel):
+    mode: str = "import"
+    limit: int = 500
+
+
+@teacher_router.post("/from-catalog-all")
+def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Importiert alle Katalog-Beispiele auf einmal (idempotent: vorhandene Slugs werden übersprungen)."""
+    if body.mode not in ("import", "link"):
+        raise HTTPException(400, "mode: import oder link")
+    examples = fetch_catalog(settings)
+    created, skipped, failed = [], [], []
+    for item in examples[: max(1, min(body.limit, 500))]:
+        if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
+            failed.append({"name": item["name"], "error": "Import-Limit pro Stunde erreicht"})
+            break
+        slug = slugify(item["name"])
+        if slug and db.query(GalleryEntry).filter_by(slug=slug).first():
+            skipped.append(item["name"])
+            continue
+        try:
+            body_in = CreateIn(mode=body.mode, repo_url=item["repo_url"], commit_sha=item["commit"], slug=slug or None,
+                               title=item["title"] or None, description=item["description"] or None,
+                               category=item["category"] or None, license=item["license"] or None)
+            entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
+            db.commit()
+            created.append({"slug": entry.slug, "title": entry.title})
+        except HTTPException as exc:
+            db.rollback()
+            failed.append({"name": item["name"], "error": exc.detail})
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_bulk_imported",
+              meta={"mode": body.mode, "created": len(created), "skipped": len(skipped), "failed": len(failed)})
+    return {"created": created, "skipped": skipped, "failed": failed}
+
+
 @teacher_router.post("/from-catalog")
 def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):

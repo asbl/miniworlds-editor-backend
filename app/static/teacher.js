@@ -495,7 +495,20 @@
     $("namejoin-status").textContent=nameMap.size+" Zuordnungen lokal geladen.";await refresh();
   }));
   $("gallery-refresh").addEventListener("click", guarded(refresh));
+  $("gallery-backfill").addEventListener("click", guarded(async () => {
+    const r = await write("/api/teacher/gallery-entries/backfill", "POST", {});
+    status(`${r.created} bestehende Freigabe(n) als versteckte Galerie-Einträge übernommen — bei Bedarf in der Liste veröffentlichen.`);
+    await refresh();
+  }));
   $("gallery-catalog-load").addEventListener("click", guarded(loadCatalog));
+  $("gallery-catalog-all").addEventListener("click", guarded(async () => {
+    if (!confirm("Alle Beispiele aus dem Katalog importieren? Modus „importieren“ — jedes wird eingefroren und spielbar veröffentlicht.")) return;
+    const box = $("gallery-catalog-status"); box.textContent = "Importiere … (dauert etwas)";
+    const r = await write("/api/teacher/gallery-entries/from-catalog-all", "POST", { mode: "import" });
+    box.textContent = `${r.created.length} importiert · ${r.skipped.length} übersprungen · ${r.failed.length} fehlgeschlagen`;
+    if (r.failed.length) console.warn("Bulk-Import Fehler:", r.failed);
+    await refresh();
+  }));
   $("gallery-create-form").addEventListener("submit", guarded(async e => {
     const f = e.target;
     const result = await write("/api/teacher/gallery-entries", "POST", {

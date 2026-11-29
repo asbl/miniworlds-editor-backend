@@ -100,7 +100,11 @@
   <h3>Galerie-Beiträge</h3>
   <p class="muted">Beispiele in der öffentlichen Galerie (gallery.miniworlds.opencoding.de) veröffentlichen: aus dem GitHub-Katalog, per eigener Repo-Adresse oder als Verlinkung. Schüler-Freigaben nimmst du im Tab „Freigaben“ in die Galerie auf.</p>
   <details class="panel"><summary>Aus dem GitHub-Katalog hinzufügen</summary>
-    <button id="gallery-catalog-load" type="button" class="secondary">Katalog laden</button>
+    <p class="filter-bar">
+      <button id="gallery-catalog-load" type="button" class="secondary">Katalog laden</button>
+      <button id="gallery-catalog-all" type="button">Alle importieren (spielbar)</button>
+      <span id="gallery-catalog-status" role="status"></span>
+    </p>
     <div id="gallery-catalog"></div>
   </details>
   <details class="panel"><summary>Eigenes GitHub-Repository hinzufügen</summary>
@@ -117,7 +121,11 @@
       <button>Hinzufügen</button>
     </form>
   </details>
-  <div class="filter-bar"><button id="gallery-refresh" type="button" class="secondary">Aktualisieren</button><span id="gallery-status" role="status"></span></div>
+  <div class="filter-bar">
+    <button id="gallery-refresh" type="button" class="secondary">Aktualisieren</button>
+    <button id="gallery-backfill" type="button" class="secondary">Bestehende Freigaben übernehmen</button>
+    <span id="gallery-status" role="status"></span>
+  </div>
   <div id="gallery-entries"></div>
 </section>
 <section id="tab-keys" class="tab-panel hidden">
