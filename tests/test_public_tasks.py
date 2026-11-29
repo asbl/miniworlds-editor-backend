@@ -118,7 +118,8 @@ def test_publish_with_example_slug(client, teacher_csrf):
     page = client.get(f"/t/{pt['slug']}")
     assert page.status_code == 200
     assert f'href="/p/mein-beispiel"' in page.text
-    assert f'/player?public=mein-beispiel' in page.text
+    # Player-Link absolut auf dem Backend-Host (frame-ancestors des Editors) + neues Tab
+    assert 'href="http://test/player?public=mein-beispiel" target="_blank"' in page.text
     detail = client.get(f"/api/teacher/gallery/{pt['id']}", headers={"X-CSRF-Token": teacher_csrf}).json()["task"]
     assert detail["example_slug"] == "mein-beispiel"
 

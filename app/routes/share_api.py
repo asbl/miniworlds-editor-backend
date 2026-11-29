@@ -398,7 +398,7 @@ def _active_snapshot(db: Session, slug: str) -> Snapshot | None:
 
 
 @router.get("/p/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def public_page(slug: str, request: Request, db: Session = Depends(get_db)):
+def public_page(slug: str, request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     snap = _active_snapshot(db, slug)
     if not snap:
         raise HTTPException(404, "Projekt nicht (mehr) öffentlich verfügbar")
@@ -413,6 +413,9 @@ def public_page(slug: str, request: Request, db: Session = Depends(get_db)):
             "frozen_at": payload.get("frozen_at"),
             "save": payload.get("save"),
             "media": payload.get("media", []),
+            # Absolut auf dem Backend-Host: nur dort darf der Editor eingebettet werden
+            # (frame-ancestors); auf der Galerie-Subdomain würde /player blockiert.
+            "player_url": f"{settings.base_url.rstrip('/')}/player?public={snap.slug}",
         },
     )
 

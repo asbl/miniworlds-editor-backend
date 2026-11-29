@@ -128,10 +128,17 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
         endpoint = f"/api/teacher/submissions/{sid}/versions/{version}"
     elif params.get("public"):
         from .share_api import public_payload
-        from urllib.parse import quote
+        from urllib.parse import quote, urlsplit
         slug = params["public"]
-        public_payload(slug, db)
+        public_payload(slug, db)  # 404, solange nicht öffentlich
         endpoint = f"/api/public/{quote(slug, safe='')}"
+        # Kanonisch auf dem Backend-Host ausliefern: nur dort darf der Editor das
+        # Vorschau-Iframe einbetten (frame-ancestors). Aufrufe über andere Hosts
+        # (z. B. Galerie-Subdomain via gecachter/alter Links) werden dorthin umgeleitet.
+        base_host = (urlsplit(settings.base_url).hostname or "").lower()
+        req_host = (request.headers.get("host") or "").split(":")[0].lower()
+        if base_host and req_host and req_host != base_host:
+            return RedirectResponse(settings.base_url.rstrip("/") + "/player?" + request.url.query, status_code=307)
     if endpoint is None:
         return RedirectResponse(settings.editor_url, status_code=307)
     editor = settings.editor_url.rstrip("/") + "/?" + urlencode({"embed": "1"})
@@ -151,7 +158,7 @@ def _positive_id(value):
 
 
 @router.get("/t/{slug}", response_class=HTMLResponse, include_in_schema=False)
-def public_task_page(slug: str, request: Request, db: Session = Depends(get_db)):
+def public_task_page(slug: str, request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     pt = db.query(PublicTask).filter_by(slug=slug, status="published").first()
     if not pt:
         raise HTTPException(404, "Aufgabe nicht öffentlich verfügbar")
@@ -168,6 +175,8 @@ def public_task_page(slug: str, request: Request, db: Session = Depends(get_db))
             "school": pt.school,
             "license": pt.license,
             "example_slug": pt.example_slug,
+            # Absolut auf dem Backend-Host: nur dort darf der Editor eingebettet werden
+            "example_player_url": f"{settings.base_url.rstrip('/')}/player?public={pt.example_slug}" if pt.example_slug else None,
             "version": pt.version,
             "published_at": pt.published_at.isoformat() if pt.published_at else None,
         },

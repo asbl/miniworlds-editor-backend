@@ -30,6 +30,7 @@ from ..gallery_import import (
     temp_clone_dir,
     validate_repo_url,
 )
+from ..gallery_summary import short_description
 from ..models import GalleryEntry, Project, Snapshot, User, utcnow
 from ..services import ALLOWED_MEDIA, check_media_head, delete_project_cascade, snapshot_media_dir
 
@@ -40,7 +41,7 @@ admin_router = APIRouter(prefix="/api/admin/gallery-entries", tags=["admin-galle
 MAX_LIMIT = 100
 
 
-def _serialize(db: Session, e: GalleryEntry, detail: bool = False, public: bool = False) -> dict:
+def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = False, public: bool = False) -> dict:
     snap = db.get(Snapshot, e.snapshot_id) if e.snapshot_id else None
     live = bool(snap and snap.active)
     try:
@@ -52,6 +53,7 @@ def _serialize(db: Session, e: GalleryEntry, detail: bool = False, public: bool 
         "slug": e.slug,
         "title": e.title,
         "description": e.description if detail else e.description[:300],
+        "short_description": short_description(e.short_description, e.description, snap if live else None),
         "category": e.category,
         "tags": [t for t in (e.tags or "").split(",") if t],
         "source_type": e.source_type,
@@ -68,13 +70,18 @@ def _serialize(db: Session, e: GalleryEntry, detail: bool = False, public: bool 
         "has_snapshot": live,
         "files_count": files_count,
         "page_url": f"/p/{e.slug}" if live else None,
-        "player_url": f"/player?public={e.slug}" if live else None,
+        # Absolut auf dem Backend-Host: Der Editor erlaubt frame-ancestors nur für
+        # BASE_URL — auf der Galerie-Subdomain würde das /player-Iframe blockiert.
+        "player_url": f"{settings.base_url.rstrip('/')}/player?public={e.slug}" if live else None,
         "cover_url": f"/api/gallery/{e.slug}/cover",
         "created_at": e.created_at.isoformat() if e.created_at else None,
         "updated_at": e.updated_at.isoformat() if e.updated_at else None,
     }
     if not public:
         d["published_by"] = e.published_by
+        d["short_description_manual"] = e.short_description
+        d["has_cover"] = bool(e.cover)
+        d["screenshot_at"] = e.screenshot_at.isoformat() if e.screenshot_at else None
     return d
 
 
@@ -91,11 +98,12 @@ def public_gallery(
     limit: int = 50,
     offset: int = 0,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     query = db.query(GalleryEntry).filter_by(status="published")
     if q:
         like = f"%{q.strip()[:100]}%"
-        query = query.filter(GalleryEntry.title.contains(like) | GalleryEntry.description.contains(like))
+        query = query.filter(GalleryEntry.title.contains(like) | GalleryEntry.description.contains(like) | GalleryEntry.short_description.contains(like))
     if category:
         query = query.filter_by(category=category.strip()[:64])
     if source in ("snapshot", "github"):
@@ -109,15 +117,15 @@ def public_gallery(
         query = query.order_by(GalleryEntry.created_at.desc())
     rows = query.limit(max(1, min(limit, MAX_LIMIT))).offset(max(0, offset)).all()
     categories = [r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]]
-    return {"entries": [_serialize(db, e, public=True) for e in rows], "total": total, "categories": sorted(categories)}
+    return {"entries": [_serialize(db, e, settings, public=True) for e in rows], "total": total, "categories": sorted(categories)}
 
 
 @router.get("/api/gallery/{slug}")
-def public_gallery_detail(slug: str, db: Session = Depends(get_db)):
+def public_gallery_detail(slug: str, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     e = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
     if not e:
         raise HTTPException(404, "Nicht in der Galerie")
-    return {"entry": _serialize(db, e, detail=True, public=True)}
+    return {"entry": _serialize(db, e, settings, detail=True, public=True)}
 
 
 @router.get("/api/gallery/{slug}/cover")
@@ -127,6 +135,10 @@ def public_gallery_cover(slug: str, db: Session = Depends(get_db), settings: Set
         raise HTTPException(404, "Nicht in der Galerie")
     if e.cover:
         return Response(content=e.cover, media_type=e.cover_mime or "image/png", headers={"X-Content-Type-Options": "nosniff"})
+    if e.screenshot:
+        snap = db.get(Snapshot, e.snapshot_id) if e.snapshot_id else None
+        if snap and snap.active:
+            return Response(content=e.screenshot, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"})
     if e.cover_asset_id and e.snapshot_id:
         snap = db.get(Snapshot, e.snapshot_id)
         if snap and snap.active:
@@ -246,9 +258,9 @@ def _create_github_entry(db: Session, settings: Settings, teacher: User, body: C
 
 
 @teacher_router.get("")
-def my_gallery_entries(teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def my_gallery_entries(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     rows = db.query(GalleryEntry).filter_by(published_by=teacher.id).order_by(GalleryEntry.id.desc()).all()
-    return {"entries": [_serialize(db, e, detail=True) for e in rows]}
+    return {"entries": [_serialize(db, e, settings, detail=True) for e in rows]}
 
 
 @teacher_router.get("/catalog")
@@ -321,7 +333,7 @@ def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = 
         if isinstance(sys.exc_info()[1], IntegrityError):
             raise HTTPException(409, "Slug bereits vergeben") from None
         raise
-    return {"entry": _serialize(db, entry, detail=True)}
+    return {"entry": _serialize(db, entry, settings, detail=True)}
 
 
 @teacher_router.post("")
@@ -338,12 +350,13 @@ def create_gallery_entry(body: CreateIn, request: Request, teacher: User = Depen
         if isinstance(sys.exc_info()[1], IntegrityError):
             raise HTTPException(409, "Slug bereits vergeben") from None
         raise
-    return {"entry": _serialize(db, entry, detail=True)}
+    return {"entry": _serialize(db, entry, settings, detail=True)}
 
 
 class PatchIn(BaseModel):
     title: str | None = None
     description: str | None = None
+    short_description: str | None = None
     category: str | None = None
     tags: str | None = None
     license: str | None = None
@@ -354,7 +367,7 @@ class PatchIn(BaseModel):
 
 
 @teacher_router.patch("/{eid}")
-def patch_gallery_entry(eid: int, body: PatchIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def patch_gallery_entry(eid: int, body: PatchIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     e = _owned_entry(db, teacher, eid)
     if body.title is not None:
         if not body.title.strip():
@@ -362,6 +375,8 @@ def patch_gallery_entry(eid: int, body: PatchIn, teacher: User = Depends(require
         e.title = body.title.strip()[:200]
     if body.description is not None:
         e.description = body.description[:4000]
+    if body.short_description is not None:  # leer = wieder automatisch
+        e.short_description = " ".join(body.short_description.split())[:300]
     if body.category is not None:
         e.category = body.category.strip()[:64]
     if body.tags is not None:
@@ -381,7 +396,7 @@ def patch_gallery_entry(eid: int, body: PatchIn, teacher: User = Depends(require
     e.updated_at = utcnow()
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_entry_updated", target=f"gallery:{e.id}", meta={"slug": e.slug})
     db.commit()
-    return {"entry": _serialize(db, e, detail=True)}
+    return {"entry": _serialize(db, e, settings, detail=True)}
 
 
 @teacher_router.post("/{eid}/publish")
@@ -434,6 +449,8 @@ def refresh_entry(eid: int, request: Request, teacher: User = Depends(require_te
     if not e.description:
         e.description = ex.description[:4000]
     e.cover_asset_id = first_image_asset_id(snap)
+    if changed:  # Screenshot zeigt den alten Stand
+        e.screenshot, e.screenshot_mime, e.screenshot_at = None, "", None
     e.updated_at = utcnow()
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_refreshed", target=f"gallery:{e.id}",
               meta={"slug": e.slug, "commit": actual, "changed": len(changed)})
@@ -441,9 +458,7 @@ def refresh_entry(eid: int, request: Request, teacher: User = Depends(require_te
     return {"changed": changed, "commit_sha": actual, "version": snap.version}
 
 
-@teacher_router.post("/{eid}/cover")
-async def upload_cover(eid: int, request: Request, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
-    e = _owned_entry(db, teacher, eid)
+async def _read_image(file: UploadFile, settings: Settings) -> tuple[bytes, str]:
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_MEDIA or not ALLOWED_MEDIA[ext][0].startswith("image/"):
         raise HTTPException(400, "Nur Bilddateien erlaubt: " + ", ".join(sorted(k for k, v in ALLOWED_MEDIA.items() if v[0].startswith("image/"))))
@@ -452,11 +467,32 @@ async def upload_cover(eid: int, request: Request, file: UploadFile = File(...),
         raise HTTPException(400, "Dateiinhalt passt nicht zum Typ (Magic-Bytes-Prüfung)")
     content = head + await file.read(settings.gallery_cover_max_bytes + 1)
     if len(content) > settings.gallery_cover_max_bytes:
-        raise HTTPException(413, f"Cover zu groß (max {settings.gallery_cover_max_bytes // 1048576} MB)")
+        raise HTTPException(413, f"Bild zu groß (max {settings.gallery_cover_max_bytes // 1048576} MB)")
+    return content, ALLOWED_MEDIA[ext][0]
+
+
+@teacher_router.post("/{eid}/cover")
+async def upload_cover(eid: int, request: Request, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    e = _owned_entry(db, teacher, eid)
+    content, mime = await _read_image(file, settings)
     e.cover = content
-    e.cover_mime = ALLOWED_MEDIA[ext][0]
+    e.cover_mime = mime
     e.updated_at = utcnow()
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_cover_uploaded", target=f"gallery:{e.id}")
+    db.commit()
+    return {"ok": True, "bytes": len(content)}
+
+
+@teacher_router.post("/{eid}/screenshot")
+async def upload_screenshot(eid: int, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Automatisches Vorschaubild aus scripts/gallery_screenshots.py; ein eigenes Cover bleibt vorrangig."""
+    e = _owned_entry(db, teacher, eid)
+    content, mime = await _read_image(file, settings)
+    if mime != "image/png":
+        raise HTTPException(400, "Screenshot muss ein PNG sein")
+    e.screenshot, e.screenshot_mime, e.screenshot_at = content, mime, utcnow()
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_screenshot_uploaded", target=f"gallery:{e.id}")
     db.commit()
     return {"ok": True, "bytes": len(content)}
 
@@ -496,9 +532,9 @@ def run_backfill(teacher: User = Depends(require_teacher), db: Session = Depends
 
 
 @admin_router.get("")
-def admin_gallery_entries(db: Session = Depends(get_db)):
+def admin_gallery_entries(db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     rows = db.query(GalleryEntry).order_by(GalleryEntry.id.desc()).all()
-    return {"entries": [_serialize(db, e, detail=True) for e in rows]}
+    return {"entries": [_serialize(db, e, settings, detail=True) for e in rows]}
 
 
 class AdminHideIn(BaseModel):

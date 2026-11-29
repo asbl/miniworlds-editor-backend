@@ -304,6 +304,7 @@ class GalleryEntry(Base):
     slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
+    short_description: Mapped[str] = mapped_column(String(300), default="")  # Kurzbeschreibung für die Karte: was erwartet beim Klick auf „Starten“
     category: Mapped[str] = mapped_column(String(64), default="", index=True)
     tags: Mapped[str] = mapped_column(String(255), default="")  # kommagetrennt
     source_type: Mapped[str] = mapped_column(String(16))  # snapshot | github
@@ -319,9 +320,12 @@ class GalleryEntry(Base):
     status: Mapped[str] = mapped_column(String(16), default="published")  # published | hidden
     featured: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    cover: Mapped[bytes | None] = mapped_column(LargeBinary)  # manuell hochgeladenes Cover
+    cover: Mapped[bytes | None] = mapped_column(LargeBinary)  # manuell hochgeladenes Cover (hat Vorrang)
     cover_mime: Mapped[str] = mapped_column(String(64), default="")
     cover_asset_id: Mapped[int | None] = mapped_column(Integer)  # erstes Bild des Snapshots (automatisch)
+    screenshot: Mapped[bytes | None] = mapped_column(LargeBinary)  # Screenshot des gestarteten Programms (asynchron erzeugt)
+    screenshot_mime: Mapped[str] = mapped_column(String(64), default="")
+    screenshot_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -111,13 +111,24 @@ def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
     r = post_entry(gclient, gteacher, url, mode="import", slug="mein-beispiel", title="Mein Beispiel")
     assert r.status_code == 200, r.text
     e = r.json()["entry"]
-    assert e["has_snapshot"] is True and e["player_url"] == "/player?public=mein-beispiel"
+    assert e["has_snapshot"] is True and e["player_url"] == "http://test/player?public=mein-beispiel"
     assert e["license"] == "CC0"  # aus LICENSE.md erkannt
     assert e["files_count"] >= 3
     # Snapshot öffentlich: Seite, Payload, Medium
-    assert gclient.get("/p/mein-beispiel").status_code == 200
+    ppage = gclient.get("/p/mein-beispiel")
+    assert ppage.status_code == 200
+    # Player-Link absolut auf dem Backend-Host (dort darf der Editor einbetten) + neues Tab
+    assert 'href="http://test/player?public=mein-beispiel" target="_blank"' in ppage.text
     payload = gclient.get("/api/public/mein-beispiel").json()
     assert payload["save"]["source"].startswith("from miniworlds import")
+    # /player auf einem Nicht-Backend-Host (z. B. Galerie-Subdomain) leitet auf BASE_URL um,
+    # damit das Editor-Iframe nicht an frame-ancestors scheitert; auf dem Backend-Host rendert es.
+    r = gclient.get("/player?public=mein-beispiel", headers={"host": "gallery.miniworlds.opencoding.de"}, follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "http://test/player?public=mein-beispiel"
+    r = gclient.get("/player?public=mein-beispiel", headers={"host": "test"})
+    assert r.status_code == 200 and "editor-preview" in r.text
+    # ungültiger Slug: 404 ohne Redirect
+    assert gclient.get("/player?public=gibt-es-nicht", headers={"host": "gallery.miniworlds.opencoding.de"}, follow_redirects=False).status_code == 404
     mid = payload["media"][0]["asset_id"]
     r = gclient.get(f"/api/public/mein-beispiel/media/{mid}")
     assert r.status_code == 200 and r.content == PNG
@@ -183,7 +194,7 @@ def test_share_feature_and_revoke_hides_entry(gclient, gteacher, tmp_path):
     entries = gclient.get("/api/gallery?source=snapshot").json()["entries"]
     assert [e["slug"] for e in entries] == ["schueler-spiel"]
     assert entries[0]["author_alias"] == "coder123"
-    assert entries[0]["player_url"] == "/player?public=schueler-spiel"
+    assert entries[0]["player_url"] == "http://test/player?public=schueler-spiel"
     assert gclient.get("/api/gallery/schueler-spiel/cover").status_code == 200
     # Alias statt Name: Code appears nowhere in public payload
     assert p["code"] not in json.dumps(entries[0])
@@ -372,3 +383,39 @@ def test_delete_import_removes_project(gclient, gteacher, tmp_path):
     assert r.status_code == 200
     assert gclient.get("/p/weg-damit").status_code == 404
     assert gclient.get("/api/teacher/gallery-entries", headers={"X-CSRF-Token": gteacher}).json()["entries"] == []
+
+
+def test_screenshot_cover_priority_and_short_description(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    repo = tmp_path / "exrepo"
+    (repo / "README.md").write_text("# Titel\n\n![Badge](x.png)\n\nFange die **Äpfel** ein.\n\nMehr Text.\n")
+    (repo / "main.py").write_text("from miniworlds import *\ndef on_key_down(self, key): pass\n# mouse.x nur im Kommentar\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "readme")
+    headers = {"X-CSRF-Token": gteacher}
+    # Katalog-Platzhalter zählt nicht als Beschreibung
+    e = post_entry(gclient, gteacher, url, slug="aepfel", description="Beispiel „aepfel“ (Kategorie x) aus miniworlds_examples").json()["entry"]
+    assert e["short_description"] == "Fange die Äpfel ein. Steuerung: Tastatur."
+    base = f"/api/teacher/gallery-entries/{e['id']}"
+    r = gclient.patch(base, json={"short_description": "  Eigener\ntext "}, headers=headers)
+    assert r.json()["entry"]["short_description"] == "Eigener text"
+    r = gclient.patch(base, json={"short_description": ""}, headers=headers)
+    assert r.json()["entry"]["short_description"].startswith("Fange")
+
+    shot = PNG + b"shot" * 400_000  # über dem allgemeinen 1-MiB-Limit
+    own = PNG + b"own"
+    assert gclient.get("/api/gallery/aepfel/cover").content == PNG  # erstes Bild
+    r = gclient.post(base + "/screenshot", files={"file": ("s.png", shot)}, headers=headers)
+    assert r.status_code == 200, r.text
+    assert gclient.get("/api/gallery/aepfel/cover").content == shot
+    gclient.post(base + "/cover", files={"file": ("c.png", own)}, headers=headers)
+    assert gclient.get("/api/gallery/aepfel/cover").content == own
+    gclient.delete(base + "/cover", headers=headers)
+    assert gclient.get("/api/gallery/aepfel/cover").content == shot
+    assert gclient.post(base + "/screenshot", files={"file": ("s.jpg", b"\xff\xd8\xff" + b"0" * 20)}, headers=headers).status_code == 400
+
+    # geänderter Stand: alter Screenshot wird verworfen
+    (repo / "main.py").write_text("from miniworlds import *\n")
+    _git(repo, "commit", "-aqm", "neu")
+    assert gclient.post(base + "/refresh", headers=headers).status_code == 200
+    assert gclient.get("/api/gallery/aepfel/cover").content == PNG
