@@ -64,12 +64,28 @@
 </section>
 <section id="tab-tasks" class="tab-panel hidden">
   <h3>Aufgabe erstellen</h3>
+  <p class="muted">Eine Aufgabe besteht aus Titel, Beschreibung und Aufgabenteilen. Jedes Teil ist entweder ein <strong>Text</strong> (Information oder Tipp) oder eine <strong>Checkbox</strong> (vom Schüler abhakbare Teilaufgabe). Optional verknüpfst du die Aufgabe mit einem Beispiel-Projekt und einer Klasse.</p>
   <form id="task-create-form">
-    <label>Titel <input name="title" required maxlength="255"></label>
-    <label>Beschreibung <textarea name="description"></textarea></label>
-    <label>Klasse <select name="course_id" class="course-picker"></select></label>
-    <label><input type="checkbox" name="is_template_for_new_projects"> Neuen Projekten automatisch zuweisen</label>
-    <button>Aufgabe anlegen</button>
+    <fieldset>
+      <legend>1 · Titel und Beschreibung</legend>
+      <label>Titel <input name="title" required maxlength="255" placeholder="z. B. Asteroids erweitern"></label>
+      <label>Beschreibung <textarea name="description" placeholder="Ziel, Rahmen und Abgabe der Aufgabe"></textarea></label>
+      <label>Klasse <select name="course_id" class="course-picker"></select></label>
+    </fieldset>
+    <fieldset>
+      <legend>2 · Aufgabenteile und Tipps</legend>
+      <ol id="new-task-items" class="item-list"></ol>
+      <button type="button" id="add-task-item" class="secondary">Aufgabenteil hinzufügen</button>
+      <p class="muted">„Information / Tipp“ wird nur angezeigt (z. B. ein Hinweis auf eine Stelle im Beispielcode); „Checkbox“ kann der Schüler abhaken.</p>
+    </fieldset>
+    <fieldset>
+      <legend>3 · Bezug zum Beispiel und Zuweisung</legend>
+      <label>Beispiel-Projekt <select name="starter_project_id" id="task-starter-project"><option value="">Kein Bezug</option></select></label>
+      <p class="muted">Wird die Aufgabe diesem Projekt zugewiesen und das Projekt später als Startprojekt für neue Codes verwendet, erhalten Schüler das Beispiel zusammen mit der Aufgabenliste.</p>
+      <label><input type="checkbox" name="is_template_for_new_projects"> Neuen Projekten automatisch zuweisen</label>
+    </fieldset>
+    <button id="task-create-submit">Aufgabe anlegen</button>
+    <p class="muted">Nach dem Anlegen erscheint die Aufgabe unter „Meine Aufgaben“: Dort lassen sich Teile bearbeiten, Projekte zuweisen, Abgaben ansehen und die Aufgabe in der Galerie veröffentlichen (öffentlicher Link <code>/t/&lt;slug&gt;</code>). Das zugehörige Beispiel-Projekt wird über „Freigaben“ öffentlich teilbar (<code>/p/&lt;slug&gt;</code>).</p>
   </form>
   <h3>Meine Aufgaben</h3>
   <label>Klasse <select id="task-filter-course" class="course-picker" data-all="true"></select></label>

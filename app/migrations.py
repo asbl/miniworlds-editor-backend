@@ -47,6 +47,7 @@ def migrate(engine) -> None:
             "course_id": "INTEGER REFERENCES courses(id) ON DELETE SET NULL",
         },
         "submission_versions": {"project_snapshot": "BLOB"},
+        "public_tasks": {"example_slug": "VARCHAR(64)"},
         "workspaces": {"password_hash": "VARCHAR(255)", "credential_version": "INTEGER NOT NULL DEFAULT 0"},
         "courses": {"archived_at": "DATETIME"},
     }

@@ -93,3 +93,35 @@ def test_no_submissions_in_public_task(client, teacher_csrf):
     import json as _json
 
     assert "answers" not in _json.dumps(r.json())
+
+
+def test_publish_with_example_slug(client, teacher_csrf):
+    from .conftest import create_project
+
+    # aktives öffentliches Projekt als Beispiel
+    p = create_project(client, teacher_csrf)[0]
+    r = client.post(f"/api/teacher/projects/{p['id']}/publish", json={"slug": "mein-beispiel", "declaration_accepted": True}, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 200, r.text
+
+    tid = _mk_task(client, teacher_csrf, "Aufgabe mit Beispiel")
+    _add_item(client, teacher_csrf, tid, "text", "Schau dir das Beispiel an.")
+
+    # ungültiger / unbekannter example_slug → 400
+    assert client.post(f"/api/teacher/tasks/{tid}/publish", json={"example_slug": "Bad_Slug!"}, headers={"X-CSRF-Token": teacher_csrf}).status_code == 400
+    assert client.post(f"/api/teacher/tasks/{tid}/publish", json={"example_slug": "gibt-es-nicht"}, headers={"X-CSRF-Token": teacher_csrf}).status_code == 400
+
+    # gültiger Slug → wird gespeichert und auf /t/<slug> verlinkt
+    r = client.post(f"/api/teacher/tasks/{tid}/publish", json={"example_slug": "mein-beispiel"}, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 200, r.text
+    pt = r.json()["public_task"]
+    assert pt["example_slug"] == "mein-beispiel"
+    page = client.get(f"/t/{pt['slug']}")
+    assert page.status_code == 200
+    assert f'href="/p/mein-beispiel"' in page.text
+    assert f'/player?public=mein-beispiel' in page.text
+    detail = client.get(f"/api/teacher/gallery/{pt['id']}", headers={"X-CSRF-Token": teacher_csrf}).json()["task"]
+    assert detail["example_slug"] == "mein-beispiel"
+
+    # Re-Publish ohne example_slug behält die Verknüpfung
+    r = client.post(f"/api/teacher/tasks/{tid}/publish", json={}, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.json()["public_task"]["example_slug"] == "mein-beispiel"

@@ -4,6 +4,9 @@
 <h2>{{ title }}</h2>
 <p class="muted">{{ author_alias or school or "anonym" }}{% if school and author_alias %} · {{ school }}{% endif %} · {{ license }} · Version {{ version }}</p>
 {% if description %}<p>{{ description }}</p>{% endif %}
+{% if example_slug %}
+<p><strong>Beispiel:</strong> <a href="/p/{{ example_slug }}">ansehen</a> · <a href="/player?public={{ example_slug }}" target="_blank" rel="noopener">im Editor starten</a></p>
+{% endif %}
 <ol>
 {% for item in items %}
   <li>{% if item.kind == 'checkbox' %}<label><input type="checkbox" disabled> {{ item.prompt }}</label>{% else %}{{ item.prompt }}{% endif %}</li>

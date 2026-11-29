@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import log_audit
 from ..deps import get_db, require_admin, require_csrf, require_teacher
-from ..models import PublicTask, Task, TaskItem, User, utcnow
+from ..models import PublicTask, Snapshot, Task, TaskItem, User, utcnow
 from ..task_data import information_items
 
 router = APIRouter(prefix="/api/teacher", tags=["gallery"], dependencies=[Depends(require_teacher), Depends(require_csrf)])
@@ -38,6 +38,7 @@ def _serialize_public(db: Session, pt: PublicTask, with_items: bool = False) -> 
         "author_alias": pt.author_alias,
         "school": pt.school,
         "license": pt.license,
+        "example_slug": pt.example_slug,
         "status": pt.status,
         "published_at": pt.published_at.isoformat() if pt.published_at else None,
         "items_count": len(json.loads(pt.items)),
@@ -51,12 +52,24 @@ class PublishIn(BaseModel):
     author_alias: str | None = None
     license: str | None = None
     slug: str | None = None
+    example_slug: str | None = None
 
 
-@router.post("/tasks/{tid}/publish")
-def publish_task(tid: int, body: PublishIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def _validate_example_slug(db: Session, example_slug: str | None) -> str | None:
+    """Der Beispiel-Link muss auf ein aktives öffentliches Projekt zeigen."""
+    if not example_slug:
+        return None
+    slug = example_slug.strip().lower()
+    if not SLUG_RE.match(slug):
+        raise HTTPException(400, "example_slug: nur a-z, 0-9, '-', 3-60 Zeichen")
+    if not db.query(Snapshot).filter_by(slug=slug, active=True).first():
+        raise HTTPException(400, "Zu diesem Slug gibt es kein aktives öffentliches Projekt (/p/<slug>)")
+    return slug
+
+
+def publish_task_record(db: Session, teacher: User, t: Task, author_alias: str | None = None, license: str | None = None, slug: str | None = None, example_slug: str | None = None) -> PublicTask:
     """Snapshot der Aufgabendefinition öffentlich in der Galerie. Niemals Abgaben/Antworten."""
-    t = _owned_task(db, teacher, tid)
+    example_slug = _validate_example_slug(db, example_slug)
     items = [
         {"kind": i.kind, "prompt": i.prompt, "position": i.position}
         for i in sorted(t.items, key=lambda i: i.position)
@@ -69,32 +82,42 @@ def publish_task(tid: int, body: PublishIn, teacher: User = Depends(require_teac
         existing.title = t.title
         existing.description = t.description
         existing.items = json.dumps(items, ensure_ascii=False).encode()
-        existing.author_alias = (body.author_alias or existing.author_alias or "")[:128]
-        existing.license = (body.license or existing.license)[:64]
+        existing.author_alias = (author_alias or existing.author_alias or "")[:128]
+        existing.license = (license or existing.license)[:64]
+        if example_slug:
+            existing.example_slug = example_slug
         existing.published_at = utcnow()
-        pt = existing
-    else:
-        slug = (body.slug or "").strip().lower()
-        if not slug:
-            slug = f"aufgabe-{t.id}-{secrets.token_hex(3)}"
-        if not SLUG_RE.match(slug):
-            raise HTTPException(400, "Slug: nur a-z, 0-9, '-', 3-60 Zeichen")
-        if db.query(PublicTask).filter_by(slug=slug).first():
-            raise HTTPException(409, "Slug bereits vergeben")
-        pt = PublicTask(
-            task_id=t.id,
-            slug=slug,
-            version=1,
-            title=t.title,
-            description=t.description,
-            items=json.dumps(items, ensure_ascii=False).encode(),
-            author_alias=(body.author_alias or "")[:128],
-            school=teacher.school,
-            license=(body.license or TASK_LICENSES[0])[:64],
-            status="published",
-            published_by=teacher.id,
-        )
-        db.add(pt)
+        return existing
+    slug = (slug or "").strip().lower()
+    if not slug:
+        slug = f"aufgabe-{t.id}-{secrets.token_hex(3)}"
+    if not SLUG_RE.match(slug):
+        raise HTTPException(400, "Slug: nur a-z, 0-9, '-', 3-60 Zeichen")
+    if db.query(PublicTask).filter_by(slug=slug).first():
+        raise HTTPException(409, "Slug bereits vergeben")
+    pt = PublicTask(
+        task_id=t.id,
+        slug=slug,
+        version=1,
+        title=t.title,
+        description=t.description,
+        items=json.dumps(items, ensure_ascii=False).encode(),
+        author_alias=(author_alias or "")[:128],
+        school=teacher.school,
+        license=(license or TASK_LICENSES[0])[:64],
+        example_slug=example_slug,
+        status="published",
+        published_by=teacher.id,
+    )
+    db.add(pt)
+    db.flush()
+    return pt
+
+
+@router.post("/tasks/{tid}/publish")
+def publish_task(tid: int, body: PublishIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    t = _owned_task(db, teacher, tid)
+    pt = publish_task_record(db, teacher, t, body.author_alias, body.license, body.slug, body.example_slug)
     log_audit(db, "teacher", f"user:{teacher.id}", "task_published", target=f"task:{tid}", meta={"public_task": pt.id, "version": pt.version})
     db.commit()
     return {"public_task": _serialize_public(db, pt)}

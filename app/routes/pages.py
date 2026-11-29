@@ -134,6 +134,7 @@ def public_task_page(slug: str, request: Request, db: Session = Depends(get_db))
             "author_alias": pt.author_alias,
             "school": pt.school,
             "license": pt.license,
+            "example_slug": pt.example_slug,
             "version": pt.version,
             "published_at": pt.published_at.isoformat() if pt.published_at else None,
         },

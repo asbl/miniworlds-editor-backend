@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project, require_admin, require_csrf, require_teacher
-from ..models import MediaAsset, Project, Save, ShareRequest, Snapshot, User, utcnow
+from ..models import MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
+from .gallery_api import publish_task_record
 from ..security import decrypt_code
 from ..services import compute_used_bytes, project_media_dir, snapshot_media_dir
 from ..yearly import get_setting
@@ -147,21 +148,8 @@ def _make_slug(db: Session, custom: str | None, project_id: int) -> str:
             return slug
 
 
-@teacher_router.post("/share-requests/{rid}/approve")
-def approve_share(
-    rid: int,
-    body: dict,
-    teacher: User = Depends(require_teacher),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-):
-    """Freigabe: friert den aktuellen Stand als Snapshot ein (Save + Medien + Lizenzen, Dateien kopiert)."""
-    sr = _owned_share_request(db, teacher, rid)
-    if sr.status != "pending":
-        raise HTTPException(409, f"Antrag ist nicht offen (Status: {sr.status})")
-    slug = _make_slug(db, body.get("slug"), sr.project_id)
-
-    p = db.get(Project, sr.project_id)
+def _freeze_snapshot(db: Session, settings: Settings, p: Project, slug: str, sr: ShareRequest) -> Snapshot:
+    """Friert den aktuellen Stand als Snapshot ein (Save + Medien + Lizenzen, Dateien kopiert)."""
     save = db.get(Save, p.id)
     media_rows = db.query(MediaAsset).filter_by(project_id=p.id).order_by(MediaAsset.id).all()
     from ..archives import media_name
@@ -197,7 +185,7 @@ def approve_share(
             for a in media_rows
         ],
     }
-    # alte aktive Snapshots dieses Projekts deaktivieren? Nein: slug ist unique — mehrere Freigaben über Zeit erzeugen neue Slugs/Versionen.
+    # slug ist unique — mehrere Freigaben über Zeit erzeugen neue Slugs/Versionen.
     snap = Snapshot(
         share_request_id=sr.id,
         project_id=p.id,
@@ -213,6 +201,24 @@ def approve_share(
     dst_dir.mkdir(parents=True, exist_ok=True)
     for a in media_rows:
         (dst_dir / a.stored_name).write_bytes(frozen_media[a.id])
+    return snap
+
+
+@teacher_router.post("/share-requests/{rid}/approve")
+def approve_share(
+    rid: int,
+    body: dict,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Freigabe eines Schüler-Antrags: friert den aktuellen Stand als Snapshot ein."""
+    sr = _owned_share_request(db, teacher, rid)
+    if sr.status != "pending":
+        raise HTTPException(409, f"Antrag ist nicht offen (Status: {sr.status})")
+    slug = _make_slug(db, body.get("slug"), sr.project_id)
+    p = db.get(Project, sr.project_id)
+    snap = _freeze_snapshot(db, settings, p, slug, sr)
     sr.status = "approved"
     sr.slug = slug
     sr.decided_at = utcnow()
@@ -250,6 +256,64 @@ def revoke_share(rid: int, teacher: User = Depends(require_teacher), db: Session
     log_audit(db, "teacher", f"user:{teacher.id}", "share_revoked", target=f"share:{rid}", meta={"slug": sr.slug, "project": sr.project_id})
     db.commit()
     return {"ok": True, "status": "revoked"}
+
+
+def _owned_project(db: Session, teacher: User, pid: int) -> Project:
+    p = db.get(Project, pid)
+    if not p or p.teacher_id != teacher.id:
+        raise HTTPException(404, "Projekt nicht gefunden")
+    return p
+
+
+@teacher_router.get("/share-declaration")
+def share_declaration(db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    return {"declaration_text": DECLARATION_TEXT, "declaration_version": _declaration_version(db, settings)}
+
+
+class TeacherPublishIn(BaseModel):
+    slug: str | None = None
+    declaration_accepted: bool
+    publish_tasks: bool = False
+
+
+@teacher_router.post("/projects/{pid}/publish")
+def teacher_publish_project(
+    pid: int,
+    body: TeacherPublishIn,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Ein-Klick-Freigabe des eigenen Beispielprojekts: Die Versicherung der Lehrkraft genügt,
+    der Stand wird sofort als Snapshot eingefroren. Schüler-Anträge laufen weiterhin über share-request."""
+    p = _owned_project(db, teacher, pid)
+    if not body.declaration_accepted:
+        raise HTTPException(400, "Die Versicherung muss bestätigt werden")
+    existing = (
+        db.query(Snapshot)
+        .join(ShareRequest, Snapshot.share_request_id == ShareRequest.id)
+        .filter(ShareRequest.project_id == p.id, Snapshot.active.is_(True))
+        .first()
+    )
+    if existing:
+        raise HTTPException(409, f"Projekt ist bereits öffentlich unter /p/{existing.slug} — bitte zuerst widerrufen.")
+    slug = _make_slug(db, body.slug, p.id)
+    sr = ShareRequest(project_id=p.id, status="approved", declaration_version=_declaration_version(db, settings),
+                       slug=slug, decided_at=utcnow(), decided_by=teacher.id)
+    db.add(sr)
+    db.flush()
+    snap = _freeze_snapshot(db, settings, p, slug, sr)
+    tasks_out = []
+    if body.publish_tasks:
+        for a in db.query(TaskAssignment).filter_by(project_id=p.id).order_by(TaskAssignment.id).all():
+            t = db.get(Task, a.task_id)
+            if t and t.teacher_id == teacher.id:
+                pt = publish_task_record(db, teacher, t, example_slug=slug)
+                tasks_out.append({"task_id": t.id, "title": t.title, "slug": pt.slug, "url": f"/t/{pt.slug}", "version": pt.version, "example_slug": pt.example_slug})
+    log_audit(db, "teacher", f"user:{teacher.id}", "share_published", target=f"project:{pid}",
+              meta={"slug": slug, "snapshot": snap.id, "tasks": [x["task_id"] for x in tasks_out]})
+    db.commit()
+    return {"ok": True, "slug": slug, "url": f"/p/{slug}", "player_url": f"/player?public={slug}", "snapshot_id": snap.id, "tasks": tasks_out}
 
 
 # ---------- Admin ----------
