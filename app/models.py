@@ -111,7 +111,7 @@ class Project(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     code_enc: Mapped[str] = mapped_column(String(512))  # Fernet-verschlüsselt, damit Lehrer den Code erneut anzeigen kann
-    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), index=True)
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(120), default="Mein Projekt")
@@ -174,7 +174,7 @@ class Save(Base):
 class Task(Base):
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
-    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
@@ -190,7 +190,7 @@ class Task(Base):
 class TaskItem(Base):
     __tablename__ = "task_items"
     id: Mapped[int] = mapped_column(primary_key=True)
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
     kind: Mapped[str] = mapped_column(String(16))  # text | checkbox
     prompt: Mapped[str] = mapped_column(Text, default="")
@@ -199,8 +199,8 @@ class TaskItem(Base):
 class TaskAssignment(Base):
     __tablename__ = "task_assignments"
     id: Mapped[int] = mapped_column(primary_key=True)
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (UniqueConstraint("task_id", "project_id"),)
 
@@ -211,7 +211,7 @@ class Submission(Base):
     __tablename__ = "submissions"
     id: Mapped[int] = mapped_column(primary_key=True)
     assignment_id: Mapped[int] = mapped_column(ForeignKey("task_assignments.id", ondelete="CASCADE"), unique=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(16), default="open")  # open | submitted
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     done: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -225,7 +225,7 @@ class Submission(Base):
 class SubmissionVersion(Base):
     __tablename__ = "submission_versions"
     id: Mapped[int] = mapped_column(primary_key=True)
-    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"))
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"), index=True)
     version: Mapped[int] = mapped_column(Integer)
     payload: Mapped[bytes] = mapped_column(LargeBinary)  # JSON: {item_id: {"checked": bool}}
     submitted: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -286,7 +286,7 @@ class PublicTask(Base):
     school: Mapped[str | None] = mapped_column(String(255))
     license: Mapped[str] = mapped_column(String(64), default="platform-intern")
     example_slug: Mapped[str | None] = mapped_column(String(64))  # öffentliches Beispielprojekt (/p/<slug>), zu dem die Aufgabe gehört
-    status: Mapped[str] = mapped_column(String(16), default="published")  # published | hidden
+    status: Mapped[str] = mapped_column(String(16), default="published", index=True)  # published | hidden
     published_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -317,7 +317,7 @@ class GalleryEntry(Base):
     files_manifest: Mapped[str] = mapped_column(Text, default="")  # JSON: Pfad -> sha256
     author_alias: Mapped[str] = mapped_column(String(128), default="")
     license: Mapped[str] = mapped_column(String(64), default="")
-    status: Mapped[str] = mapped_column(String(16), default="published")  # published | hidden
+    status: Mapped[str] = mapped_column(String(16), default="published", index=True)  # published | hidden
     featured: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     cover: Mapped[bytes | None] = mapped_column(LargeBinary)  # manuell hochgeladenes Cover (hat Vorrang)

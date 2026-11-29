@@ -5,10 +5,11 @@ import shutil
 from datetime import timedelta
 from pathlib import Path
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .config import Settings
-from .models import MediaAsset, Project, Save, Snapshot, Submission, SubmissionVersion, TaskAssignment, utcnow, aware
+from .models import Course, MediaAsset, Project, Save, Snapshot, Submission, SubmissionVersion, TaskAssignment, Workspace, utcnow, aware
 from .security import decrypt_code
 from .task_data import checkbox_answers
 from .yearly import get_setting
@@ -32,29 +33,86 @@ MAX_MEDIA_FILE_BYTES = 25 * 1024 * 1024  # hartes Limit pro Datei
 LICENSE_CHOICES = ["eigene Erstellung", "CC0", "CC-BY", "CC-BY-SA", "CC-BY-NC", "GPL/andere OSS", "andere (Freitext)"]
 
 
-def compute_used_bytes(db: Session, project: Project) -> int:
-    """Quota-Verbrauch: Save + Medien + aktuelle Abgabe-Versionen des Projekts."""
-    total = 0
-    save = db.get(Save, project.id)
-    if save:
-        total += save.size_bytes
-    total += sum(r[0] or 0 for r in db.query(MediaAsset.size_bytes).filter_by(project_id=project.id).all())
-    subs = db.query(Submission).filter_by(project_id=project.id).all()
-    for sub in subs:
-        v = (
-            db.query(SubmissionVersion)
-            .filter_by(submission_id=sub.id)
-            .order_by(SubmissionVersion.version.desc())
-            .first()
+def _chunks(values: list[int], size: int = 500):
+    """SQLite begrenzt die Anzahl der Parameter in IN()-Listen."""
+    for start in range(0, len(values), size):
+        yield values[start:start + size]
+
+
+def _latest_version_sizes(db: Session, project_ids: list[int]) -> dict[int, int]:
+    """Größe der jeweils neuesten Abgabe-Version je Projekt — konstant viele Queries."""
+    sizes: dict[int, int] = {}
+    for chunk in _chunks(project_ids):
+        sub_ids = [row[0] for row in db.query(Submission.id).filter(Submission.project_id.in_(chunk)).all()]
+        if not sub_ids:
+            continue
+        # Höchste Versionsnummer gewinnt; bei (alten) Duplikaten die jüngste
+        # Zeile. So wird eine Version nie doppelt zum Quota gezählt.
+        ranked = (
+            db.query(
+                SubmissionVersion.submission_id.label("submission_id"),
+                SubmissionVersion.payload.label("payload"),
+                func.row_number().over(
+                    partition_by=SubmissionVersion.submission_id,
+                    order_by=(SubmissionVersion.version.desc(), SubmissionVersion.id.desc()),
+                ).label("rn"),
+            )
+            .filter(SubmissionVersion.submission_id.in_(sub_ids))
+            .subquery()
         )
-        if v:
-            total += len(v.payload)
-    return total
+        rows = (
+            db.query(Submission.project_id.label("project_id"), ranked.c.payload)
+            .join(Submission, Submission.id == ranked.c.submission_id)
+            .filter(ranked.c.rn == 1)
+            .all()
+        )
+        for pid, payload in rows:
+            sizes[pid] = sizes.get(pid, 0) + len(payload or b"")
+    return sizes
 
 
-def serialize_project(db: Session, p: Project, settings: Settings | None = None, with_code: bool = False) -> dict:
+def project_stats(db: Session, projects: list[Project]) -> dict:
+    """Vorab geladene Daten für eine Liste von Projekten (Teacher-Dashboard/Export)."""
+    ids = [p.id for p in projects]
+    result = {"saves": {}, "media": {}, "versions": {}, "courses": {}, "workspaces": {}, "tasks": {}}
+    by_id = {p.id: p for p in projects}
+    for chunk in _chunks(ids):
+        course_ids = {by_id[i].course_id for i in chunk if by_id[i].course_id}
+        workspace_ids = {by_id[i].workspace_id for i in chunk if by_id[i].workspace_id}
+        result["saves"].update(dict(db.query(Save.project_id, Save.size_bytes).filter(Save.project_id.in_(chunk)).all()))
+        result["media"].update(dict(
+            db.query(MediaAsset.project_id, func.coalesce(func.sum(MediaAsset.size_bytes), 0))
+            .filter(MediaAsset.project_id.in_(chunk)).group_by(MediaAsset.project_id).all()
+        ))
+        result["tasks"].update(dict(
+            db.query(TaskAssignment.project_id, func.count())
+            .filter(TaskAssignment.project_id.in_(chunk)).group_by(TaskAssignment.project_id).all()
+        ))
+        if course_ids:
+            result["courses"].update({c.id: c for c in db.query(Course).filter(Course.id.in_(course_ids)).all()})
+        if workspace_ids:
+            result["workspaces"].update({w.id: w for w in db.query(Workspace).filter(Workspace.id.in_(workspace_ids)).all()})
+    result["versions"] = _latest_version_sizes(db, ids)
+    return result
+
+
+def compute_used_bytes(db: Session, project: Project, stats: dict | None = None) -> int:
+    """Quota-Verbrauch: Save + Medien + aktuelle Abgabe-Versionen des Projekts."""
+    if stats is not None:
+        sizes = (stats["saves"].get(project.id), stats["media"].get(project.id), stats["versions"].get(project.id))
+        return sum(value or 0 for value in sizes)
+    save_size = db.query(Save.size_bytes).filter(Save.project_id == project.id).scalar() or 0
+    media_size = db.query(func.coalesce(func.sum(MediaAsset.size_bytes), 0)).filter(MediaAsset.project_id == project.id).scalar() or 0
+    return save_size + media_size + _latest_version_sizes(db, [project.id]).get(project.id, 0)
+
+
+def serialize_project(db: Session, p: Project, settings: Settings | None = None, with_code: bool = False, stats: dict | None = None) -> dict:
     from .projects import read_only_reason, code_expiry
-    from .models import Workspace
+
+    course = stats["courses"].get(p.course_id) if stats is not None else (db.get(Course, p.course_id) if p.course_id else None)
+    reason = read_only_reason(db, p, course=course)
+    expiry = code_expiry(db, p, course=course)
+    workspace = stats["workspaces"].get(p.workspace_id) if stats is not None else (db.get(Workspace, p.workspace_id) if p.workspace_id else None)
     d = {
         "id": p.id,
         "title": p.title,
@@ -62,19 +120,19 @@ def serialize_project(db: Session, p: Project, settings: Settings | None = None,
         "workspace_id": p.workspace_id,
         "revision": p.revision,
         "quota_bytes": p.quota_bytes,
-        "used_bytes": compute_used_bytes(db, p),
-        "read_only": bool(read_only_reason(db, p)),
+        "used_bytes": compute_used_bytes(db, p, stats),
+        "read_only": bool(reason),
         "manual_read_only": p.read_only,
-        "read_only_reason": read_only_reason(db, p),
+        "read_only_reason": reason,
         "created_at": aware(p.created_at).isoformat() if p.created_at else None,
         "last_save_at": aware(p.last_save_at).isoformat() if p.last_save_at else None,
         "writable_until": aware(p.writable_until).isoformat() if p.writable_until else None,
         "read_only_at": aware(p.read_only_at).isoformat() if p.read_only_at else None,
         "code_expires_at": aware(p.code_expires_at).isoformat() if p.code_expires_at else None,
-        "effective_code_expires_at": code_expiry(db, p).isoformat() if code_expiry(db, p) else None,
+        "effective_code_expires_at": expiry.isoformat() if expiry else None,
         "code_readonly_days": p.code_readonly_days,
-        "password_protected": bool(db.get(Workspace, p.workspace_id).password_hash) if p.workspace_id else False,
-        "tasks_assigned": db.query(TaskAssignment).filter_by(project_id=p.id).count(),
+        "password_protected": bool(workspace and workspace.password_hash),
+        "tasks_assigned": stats["tasks"].get(p.id, 0) if stats is not None else db.query(TaskAssignment).filter_by(project_id=p.id).count(),
     }
     if with_code and settings is not None:
         d["code"] = decrypt_code(p.code_enc, settings.secret_key)

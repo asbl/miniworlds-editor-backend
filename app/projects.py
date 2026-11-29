@@ -14,8 +14,9 @@ def owned_course(db, teacher_id, cid):
     return course
 
 
-def read_only_reason(db, p):
-    course = db.get(Course, p.course_id) if p.course_id else None
+def read_only_reason(db, p, course=None):
+    if course is None and p.course_id:
+        course = db.get(Course, p.course_id)
     if course and course.archived:
         return "Die Klasse ist archiviert. Die Lehrkraft kann sie wieder aktivieren."
     if p.read_only:
@@ -33,12 +34,13 @@ def set_read_only(p, value, now=None):
     p.read_only = value
 
 
-def code_expiry(db, p):
+def code_expiry(db, p, course=None):
     from datetime import timedelta
     starts = [aware(p.read_only_at)] if p.read_only and p.read_only_at else []
     if p.writable_until and aware(p.writable_until) <= utcnow():
         starts.append(aware(p.writable_until))
-    course = db.get(Course, p.course_id) if p.course_id else None
+    if course is None and p.course_id:
+        course = db.get(Course, p.course_id)
     if course and course.archived and course.archived_at:
         starts.append(aware(course.archived_at))
     dates = [aware(p.code_expires_at)] if p.code_expires_at else []

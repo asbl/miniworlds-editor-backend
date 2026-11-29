@@ -14,10 +14,18 @@ def make_engine(database_url: str) -> Engine:
     if database_url.startswith("sqlite"):
 
         @event.listens_for(engine, "connect")
-        def _fk_on(dbapi_conn, _record):  # noqa: ANN001
+        def _sqlite_pragmas(dbapi_conn, _record):  # noqa: ANN001
             cur = dbapi_conn.cursor()
-            cur.execute("PRAGMA foreign_keys=ON")
-            cur.close()
+            try:
+                # Warten auf die Sperre statt sofort mit "database is locked" zu scheitern.
+                cur.execute("PRAGMA busy_timeout=5000")
+                cur.execute("PRAGMA foreign_keys=ON")
+                # WAL: Leser blockieren Schreiber nicht und umgekehrt. Das ist bei
+                # mehreren Uvicorn-Workern und den lesenden API-Keys wichtig.
+                # Bei :memory: bleibt der Modus "memory" — harmlos.
+                cur.execute("PRAGMA journal_mode=WAL")
+            finally:
+                cur.close()
 
     return engine
 

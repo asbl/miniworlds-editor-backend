@@ -4,6 +4,7 @@ import os
 import asyncio
 import logging
 import hmac
+import re
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -61,6 +62,15 @@ def seed_admin(db, settings: Settings) -> None:
         return
     db.add(User(role="admin", email=settings.admin_email.lower(), pw_hash=hash_password(settings.admin_password)))
     db.commit()
+
+
+def _is_gallery_import(path: str, method: str) -> bool:
+    """Imports tun Netzwerk/Git-Arbeit; die läuft unter einem eigenen Lock (siehe gallery_entries_api)."""
+    if method != "POST":
+        return False
+    path = path.rstrip("/") or "/"  # Redirects mit trailing slash kurz nicht exklusiv sperren
+    prefix = "/api/teacher/gallery-entries"
+    return path in {prefix, f"{prefix}/from-catalog"} or bool(re.fullmatch(rf"{prefix}/\d+/refresh", path))
 
 
 def create_app(settings: Settings | None = None, enable_yearly_task: bool = True) -> FastAPI:
@@ -153,7 +163,10 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
             if request.url.path.startswith("/api/"):
                 response = await buffer_request(request, state.settings)
             if response is None:
-                exclusive = request.url.path.startswith(("/api/teacher/", "/api/admin/")) or request.url.path in {"/api/claim", "/api/play/password"}
+                exclusive = (
+                    request.url.path.startswith(("/api/teacher/", "/api/admin/"))
+                    or request.url.path in {"/api/claim", "/api/play/password"}
+                ) and not _is_gallery_import(request.url.path, request.method)
                 async with async_write_lock(state.settings, exclusive=exclusive):
                     response = await call_next(request)
         elif response is None:

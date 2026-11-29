@@ -164,26 +164,39 @@ def create_backup(settings, directory, *, keep=7):
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=directory) as temporary:
         temporary = Path(temporary)
         output = temporary / name
+        snapshot_root = temporary / "snapshot"
+        snapshot_root.mkdir()
+        # Unter der exklusiven Sperre liegt nur die konsistente Kopie: SQLite-
+        # Snapshot und Dateien. Das langsame Hashing/Komprimieren passiert
+        # danach, damit Schüler-Saves nicht während des gesamten ZIPs warten.
         with storage_lock(settings, exclusive=True):
-            db_copy = temporary / "app.db"
-            with sqlite3.connect(database) as source, sqlite3.connect(db_copy) as dest:
+            with sqlite3.connect(database) as source, sqlite3.connect(snapshot_root / "app.db") as dest:
                 source.backup(dest)
-            files = {"app.db": db_copy}
             for prefix, root in (("media", Path(settings.media_root)), ("git", Path(settings.git_root))):
+                target_root = snapshot_root / prefix
+                target_root.mkdir()
                 for path in root.rglob("*"):
                     if path.is_symlink():
                         raise ValueError("Sicherungen dürfen keine symbolischen Links enthalten.")
                     if not path.is_file() or (path.parent == root and path.name.startswith(".") and path.name.endswith(".lock")):
                         continue
-                    files[f"{prefix}/{path.relative_to(root).as_posix()}"] = path
-            manifest = {"format": 1, "created_at": utcnow().isoformat(), "files": {}}
-            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                os.chmod(output, 0o600)
-                for member, path in sorted(files.items()):
-                    _safe_path(member)
-                    manifest["files"][member] = {"size": path.stat().st_size, "sha256": _file_digest(path)}
-                    archive.write(path, member)
-                archive.writestr("manifest.json", _canonical({"manifest": manifest, "signature": _signature(manifest, settings.secret_key)}))
+                    staged = target_root / path.relative_to(root)
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, staged)
+        files = {"app.db": snapshot_root / "app.db"}
+        for prefix in ("media", "git"):
+            target_root = snapshot_root / prefix
+            for path in target_root.rglob("*"):
+                if path.is_file():
+                    files[f"{prefix}/{path.relative_to(target_root).as_posix()}"] = path
+        manifest = {"format": 1, "created_at": utcnow().isoformat(), "files": {}}
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            os.chmod(output, 0o600)
+            for member, path in sorted(files.items()):
+                _safe_path(member)
+                manifest["files"][member] = {"size": path.stat().st_size, "sha256": _file_digest(path)}
+                archive.write(path, member)
+            archive.writestr("manifest.json", _canonical({"manifest": manifest, "signature": _signature(manifest, settings.secret_key)}))
         # Jede neue Sicherung wird vollständig wiederhergestellt und geprüft.
         verify_backup(output, settings.secret_key)
         output.rename(target)

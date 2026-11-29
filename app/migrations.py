@@ -82,7 +82,17 @@ def migrate(engine) -> None:
         for pid, teacher_id in conn.execute(text("SELECT id, teacher_id FROM projects WHERE workspace_id IS NULL")).all():
             result = conn.execute(text("INSERT INTO workspaces (teacher_id, credential_version) VALUES (:teacher, 0)"), {"teacher": teacher_id})
             conn.execute(text("UPDATE projects SET workspace_id=:workspace WHERE id=:pid"), {"workspace": result.lastrowid, "pid": pid})
-        for table, column in (("projects", "course_id"), ("projects", "workspace_id"), ("tasks", "course_id"), ("audit_log", "teacher_id")):
+        # Auch bestehende Datenbanken bekommen die Indizes der Hot Paths. Die
+        # Namen entsprechen denen aus models.py, damit create_all() sie nicht
+        # ein zweites Mal anlegt.
+        for table, column in (
+            ("projects", "course_id"), ("projects", "workspace_id"), ("projects", "teacher_id"),
+            ("tasks", "course_id"), ("tasks", "teacher_id"),
+            ("task_items", "task_id"), ("task_assignments", "task_id"), ("task_assignments", "project_id"),
+            ("submissions", "project_id"), ("submission_versions", "submission_id"),
+            ("gallery_entries", "status"), ("public_tasks", "status"),
+            ("audit_log", "teacher_id"),
+        ):
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})"))
         if conn.execute(text("SELECT value FROM settings WHERE key='technical_audit_v1'")).scalar() != "1":
             from .audit import audit_meta
