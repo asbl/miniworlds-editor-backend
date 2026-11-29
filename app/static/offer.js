@@ -3,7 +3,6 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&#34;","'":"&#39;"}[c]));
   const origins = JSON.parse($("offer-origins").textContent || "[]");
   let csrf = null, savePayload = null;
 
@@ -44,9 +43,17 @@
       savePayload = data.save;
       const f = $("offer-form");
       f.title.value = String(data.title || "Beispiel").slice(0, 120);
-      const files = Object.keys(data.save.files || {});
-      const bytes = (data.save.source || "").length + files.reduce((n, k) => n + (data.save.files[k].length * 3 / 4), 0);
-      $("offer-summary").textContent = files.length + " Dateien · ca. " + Math.max(1, Math.round(bytes / 1024)) + " KB";
+      const files = data.save.files || {};
+      const names = Object.keys(files).sort();
+      const bytes = (data.save.source || "").length + names.reduce((n, k) => n + (files[k].length * 3 / 4), 0);
+      $("offer-summary").textContent = names.length + " Dateien · ca. " + Math.max(1, Math.round(bytes / 1024)) + " KB · main.py: " + (data.save.source || "").split("\n").length + " Zeilen";
+      const list = $("offer-filelist"); list.replaceChildren();
+      for (const name of names.slice(0, 200)) {
+        const li = document.createElement("li");
+        li.textContent = name + " · " + Math.max(1, Math.round(files[name].length * 3 / 4096)) + " KB";
+        list.append(li);
+      }
+      $("offer-files").hidden = names.length === 0;
       f.hidden = false;
       $("offer-status").textContent = "Projekt „" + f.title.value + "“ empfangen. Angaben prüfen und übernehmen.";
     } else if (data.type === "error") {

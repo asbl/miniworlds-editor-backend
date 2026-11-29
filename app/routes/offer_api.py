@@ -74,39 +74,47 @@ def create_offer(
         raise HTTPException(422, "publish_task ohne Aufgabe")
 
     p, code = new_project(db, settings, teacher.id, body.course_id, title=title)
+    pid = p.id
+    snap_id = None
     try:
         store_save(db, p, payload, p.revision)
+
+        task = None
+        if body.task is not None:
+            task = Task(teacher_id=teacher.id, course_id=body.course_id, title=body.task.title.strip(),
+                        description=body.task.description)
+            db.add(task)
+            db.flush()
+            for position, item in enumerate(body.task.items):
+                db.add(TaskItem(task_id=task.id, kind=item.kind, prompt=item.prompt, position=position))
+            assignment = TaskAssignment(task_id=task.id, project_id=pid)
+            db.add(assignment)
+            db.flush()
+            db.add(Submission(assignment_id=assignment.id, project_id=pid))
+
+        links: dict = {}
+        project_slug = None
+        if body.publish_project:
+            result = publish_project_now(db, settings, teacher, p, body.slug)
+            snap_id = result["snapshot_id"]
+            project_slug = result["slug"]
+            links["project"] = result["url"]
+            links["player"] = result["player_url"]
+        if body.publish_task and task is not None:
+            pt = publish_task_record(db, teacher, task, body.author_alias, body.license, body.task_slug,
+                                     example_slug=project_slug)
+            links["task"] = f"/t/{pt.slug}"
     except HTTPException:
-        from ..services import delete_project_files
+        # Rollback allein räumt kopierte Snapshot-Dateien nicht auf — die landen sonst als Orphans auf Disk.
         db.rollback()
-        delete_project_files(settings, p.id)
+        from ..services import delete_project_files, snapshot_media_dir
+        import shutil
+        from pathlib import Path
+        delete_project_files(settings, pid)
+        if snap_id is not None:
+            shutil.rmtree(snapshot_media_dir(settings, snap_id), ignore_errors=True)
         raise
-
-    task = None
-    if body.task is not None:
-        task = Task(teacher_id=teacher.id, course_id=body.course_id, title=body.task.title.strip(),
-                    description=body.task.description)
-        db.add(task)
-        db.flush()
-        for position, item in enumerate(body.task.items):
-            db.add(TaskItem(task_id=task.id, kind=item.kind, prompt=item.prompt, position=position))
-        assignment = TaskAssignment(task_id=task.id, project_id=p.id)
-        db.add(assignment)
-        db.flush()
-        db.add(Submission(assignment_id=assignment.id, project_id=p.id))
-
-    links: dict = {}
-    project_slug = None
-    if body.publish_project:
-        result = publish_project_now(db, settings, teacher, p, body.slug)
-        project_slug = result["slug"]
-        links["project"] = result["url"]
-        links["player"] = result["player_url"]
-    if body.publish_task and task is not None:
-        pt = publish_task_record(db, teacher, task, body.author_alias, body.license, body.task_slug,
-                                 example_slug=project_slug)
-        links["task"] = f"/t/{pt.slug}"
-    log_audit(db, "teacher", f"user:{teacher.id}", "offer_created", target=f"project:{p.id}",
+    log_audit(db, "teacher", f"user:{teacher.id}", "offer_created", target=f"project:{pid}",
               meta={"title": title, "task": task.id if task else None, "links": links})
     db.commit()
-    return {"project_id": p.id, "code": code, "task_id": task.id if task else None, "links": links}
+    return {"project_id": pid, "code": code, "task_id": task.id if task else None, "links": links}

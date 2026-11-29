@@ -54,7 +54,8 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.locator('dialog button').getByText('Speichern',{exact:true}).click();
     await page.locator('dialog').waitFor({state:'detached'});
     assert.equal((await (await context.request.get(base+'/api/teacher/projects')).json()).projects.find(p=>p.code_readonly_days===180)?.code_readonly_days,180);
-    // Ein-Klick-Freigabe: Verwalten-Menü ist noch offen, Versicherung bestätigen, teilen
+    // Ein-Klick-Freigabe: nach dem Zugangs-Dialog wurde die Tabelle neu gerendert — Verwalten-Menü erst öffnen
+    await page.locator('.action-menu summary').first().click();
     await page.getByRole('button',{name:'Als Beispiel öffentlich teilen'}).first().click();
     const pub=page.locator('dialog');
     await pub.locator('[name=slug]').fill('browser-beispiel');

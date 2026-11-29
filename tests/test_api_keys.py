@@ -251,7 +251,8 @@ def test_key_name_is_cleaned(client, teacher_csrf):
 def test_every_teacher_endpoint_has_a_documented_scope(app):
     """Neue Lehrer-Endpunkte dürfen nicht stillschweigend für Schlüssel freigegeben sein."""
     session_only = {"/api/teacher/api-keys", "/api/teacher/api-keys/scopes", "/api/teacher/api-keys/{kid}",
-                    "/api/teacher/export", "/api/teacher/projects.xlsx", "/api/teacher/projects.csv"}
+                    "/api/teacher/export", "/api/teacher/projects.xlsx", "/api/teacher/projects.csv",
+                    "/api/teacher/offers", "/api/teacher/share-declaration"}
     checked = 0
     for path, methods in app.openapi()["paths"].items():
         if not path.startswith("/api/teacher/"):

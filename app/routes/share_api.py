@@ -291,7 +291,11 @@ def publish_project_now(db: Session, settings: Settings, teacher: User, p: Proje
     sr = ShareRequest(project_id=p.id, status="approved", declaration_version=_declaration_version(db, settings),
                        slug=slug, decided_at=utcnow(), decided_by=teacher.id)
     db.add(sr)
-    db.flush()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "Slug bereits vergeben") from None
     snap = _freeze_snapshot(db, settings, p, slug, sr)
     return {"ok": True, "slug": slug, "url": f"/p/{slug}", "player_url": f"/player?public={slug}", "snapshot_id": snap.id}
 

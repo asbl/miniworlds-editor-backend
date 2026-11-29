@@ -110,7 +110,11 @@ def publish_task_record(db: Session, teacher: User, t: Task, author_alias: str |
         published_by=teacher.id,
     )
     db.add(pt)
-    db.flush()
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "Slug bereits vergeben") from None
     return pt
 
 

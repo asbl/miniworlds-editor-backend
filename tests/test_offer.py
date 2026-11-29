@@ -84,3 +84,57 @@ def test_offer_page_requires_teacher(client, client2, teacher_csrf):
     r = client.get("/teacher/offer")
     assert r.status_code == 200
     assert 'id="offer-form"' in r.text and 'id="offer-origins"' in r.text
+
+
+def test_offer_allows_large_project_body(client, teacher_csrf):
+    """Angebote dürfen so groß wie /api/play/save sein (Bilder im Beispiel); nur 1 MB wäre zu wenig."""
+    import base64
+    big = base64.b64encode(b"x" * (1536 * 1024)).decode()  # ~1,5 MB Datei, > 1 MB Body
+    body = _offer_body(save={"source": "print('groß')", "db": None, "files": {"images/big.png": big}}, task=None)
+    r = client.post("/api/teacher/offers", json=body, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/teacher/projects/{r.json()['project_id']}", headers={"X-CSRF-Token": teacher_csrf}).json()["save"]["source"] == "print('groß')"
+
+
+def test_offer_huge_body_rejected_by_transport_limit(client, teacher_csrf, settings):
+    """Offers werden vor der Auth gepuffert — das Cap orientiert sich an der Quota (2x), nicht an 64 MB."""
+    import base64
+    from pathlib import Path
+    # ~16 MB Datei → Body > 2 * default_quota (20 MB) → 413 aus der Middleware
+    big = base64.b64encode(b"x" * (16 * 1024 * 1024)).decode()
+    body = _offer_body(save={"source": "print('x')", "db": None, "files": {"big.bin": big}}, task=None)
+    r = client.post("/api/teacher/offers", json=body, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 413
+
+
+def test_offer_publish_failure_leaves_no_orphans(client, teacher_csrf, settings):
+    """Schlägt das Veröffentlichen der Aufgabe AFTER dem Projekt-Snapshot fehl, darf nichts auf Disk/DB bleiben."""
+    from pathlib import Path
+    # Vorab eine Aufgabe mit festem Slug veröffentlichen, damit task_slug kollidiert
+    tid0 = client.post("/api/teacher/tasks", json={"title": "Blocker"}, headers={"X-CSRF-Token": teacher_csrf}).json()["task"]["id"]
+    client.post(f"/api/teacher/tasks/{tid0}/publish", json={"slug": "belegt"}, headers={"X-CSRF-Token": teacher_csrf})
+    body = _offer_body(declaration_accepted=True, publish_project=True, slug="neu-beispiel",
+                       publish_task=True, task_slug="belegt",
+                       save={"source": "print('b')", "db": None, "files": {"bild.png": "aGVsbG8="}})
+    r = client.post("/api/teacher/offers", json=body, headers={"X-CSRF-Token": teacher_csrf})
+    assert r.status_code == 409, r.text
+    # Projekt und Snapshot gerollt, keine Dateien übrig
+    projects = client.get("/api/teacher/projects", headers={"X-CSRF-Token": teacher_csrf}).json()["projects"]
+    assert all(p["title"] != "Asteroids-Beispiel" for p in projects)
+    snaps = Path(settings.media_root) / "snapshots"
+    assert not snaps.is_dir() or not any(snaps.iterdir())
+    assert client.get("/p/neu-beispiel").status_code == 404
+
+
+def test_offer_endpoints_are_session_only_for_api_keys(client, client2, teacher_csrf):
+    """API-Schlüssel (AI-Tools) dürfen den interaktiven Angebotsfluss nicht nutzen."""
+    from .test_api_keys import key_headers, make_key
+    token = make_key(client, teacher_csrf, scopes=("read", "projects", "tasks", "shares"))["token"]
+    h = key_headers(token)
+    assert client2.post("/api/teacher/offers", json=_offer_body(), headers=h).status_code == 403
+    assert client2.get("/api/teacher/share-declaration", headers=h).status_code == 403
+    # Projekt-Publish mit shares-Scope bleibt für Schlüssel erlaubt (Dokumentation: rest.endswith('/publish'))
+    from .conftest import create_project
+    p = create_project(client, teacher_csrf)[0]
+    r = client2.post(f"/api/teacher/projects/{p['id']}/publish", json={"declaration_accepted": True}, headers=h)
+    assert r.status_code == 200, r.text
