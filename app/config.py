@@ -30,6 +30,7 @@ class Settings:
     code_readonly_days: int = 365
     api_key_max_days: int = 90  # längste Laufzeit eines Lehrer-API-Schlüssels
     api_key_retention_days: int = 30  # wie lange abgelaufene Schlüssel sichtbar bleiben
+    lti_bridge_secret: str = ""  # gemeinsamer Schlüssel mit dem LTI-Dienst (kennt sonst niemand)
     api_key_rate_per_minute: int = 120  # Anfragen je Schlüssel und Minute
     gallery_url: str = "https://gallery.miniworlds.opencoding.de"  # öffentliche Galerie-Subdomain
     launch_host: str = "miniworlds.opencoding.de"  # Host, auf dem GET / die Launch-Page zeigt
@@ -116,6 +117,7 @@ def load_settings() -> Settings:
         gallery_clone_timeout=int(os.environ.get("GALLERY_CLONE_TIMEOUT", "120")),
         gallery_imports_per_hour=int(os.environ.get("GALLERY_IMPORTS_PER_HOUR", "20")),
         gallery_cover_max_bytes=int(os.environ.get("GALLERY_COVER_MAX_BYTES", str(5 * 1024 * 1024))),
+        lti_bridge_secret=os.environ.get("LTI_BRIDGE_SECRET", ""),
     )
     settings.validate()
     return settings

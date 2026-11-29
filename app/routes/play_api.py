@@ -19,8 +19,8 @@ from ..projects import new_project, read_only_reason, require_writable, store_sa
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project
-from ..models import MediaAsset, Project, Save, ShareRequest, Submission, SubmissionVersion, Task, TaskAssignment, TemplateCode, Workspace, CodeAttempt, aware, utcnow
-from ..security import hash_code, make_student_token, hash_password, verify_password
+from ..models import ExternalBinding, MediaAsset, Project, Save, ShareRequest, Submission, SubmissionVersion, Task, TaskAssignment, TemplateCode, Workspace, CodeAttempt, aware, utcnow
+from ..security import external_key, hash_code, make_student_token, hash_password, verify_password, verify_lti_assertion
 from ..storage import limit_submissions, storage_policy
 from ..editor_files import save_payload
 from ..services import (
@@ -41,6 +41,37 @@ class ClaimIn(BaseModel):
     password: str = Field(default="", max_length=256)
 
 
+def copy_from_template(db: Session, settings: Settings, invite: TemplateCode) -> tuple[Project, str]:
+    """Kopiert die Vorlage hinter einem Vorlagencode in ein neues Projekt.
+
+    Einmalige Codes werden dabei als eingelöst markiert; wiederverwendbare (Moodle-Link) bleiben offen,
+    weil `/lti-bind` je Pseudonym genau ein Projekt anlegt.
+    """
+    source = db.get(Project, invite.project_id)
+    snapshot = project_snapshot(db, settings, source)
+    p, personal_code = new_project(db, settings, source.teacher_id, source.course_id, title=source.title)
+    try:
+        copy_project_content(db, settings, p, snapshot)
+        for task in db.query(Task).join(TaskAssignment).filter(TaskAssignment.project_id == source.id):
+            if not db.query(TaskAssignment).filter_by(project_id=p.id, task_id=task.id).first():
+                assignment = TaskAssignment(project_id=p.id, task_id=task.id)
+                db.add(assignment)
+                db.flush()
+                db.add(Submission(assignment_id=assignment.id, project_id=p.id))
+        if compute_used_bytes(db, p) > p.quota_bytes:
+            raise HTTPException(413, "Die Vorlage ist zu groß. Bitte die Lehrkraft fragen.")
+        if not invite.reusable:
+            invite.used_at = utcnow()
+        db.commit()
+    except Exception:
+        pid = p.id
+        db.rollback()
+        from ..services import delete_project_files
+        delete_project_files(settings, pid)
+        raise
+    return p, personal_code
+
+
 @router.post("/claim")
 def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """Schüler-Code einlösen → signiertes Bearer-Token (an Code-Hash gebunden)."""
@@ -54,28 +85,11 @@ def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), s
     p = db.query(Project).filter_by(code_hash=ch).first()
     personal_code = None
     invite = db.query(TemplateCode).filter_by(code_hash=ch).first() if not p else None
+    # Wiederverwendbare Codes gehören zum Moodle-Link und werden nur über `/lti-bind` eingelöst.
+    if invite and invite.reusable:
+        invite = None
     if invite and not invite.used_at and (not invite.expires_at or aware(invite.expires_at) > utcnow()):
-        source = db.get(Project, invite.project_id)
-        snapshot = project_snapshot(db, settings, source)
-        p, personal_code = new_project(db, settings, source.teacher_id, source.course_id, title=source.title)
-        try:
-            copy_project_content(db, settings, p, snapshot)
-            for task in db.query(Task).join(TaskAssignment).filter(TaskAssignment.project_id == source.id):
-                if not db.query(TaskAssignment).filter_by(project_id=p.id, task_id=task.id).first():
-                    assignment = TaskAssignment(project_id=p.id, task_id=task.id)
-                    db.add(assignment)
-                    db.flush()
-                    db.add(Submission(assignment_id=assignment.id, project_id=p.id))
-            if compute_used_bytes(db, p) > p.quota_bytes:
-                raise HTTPException(413, "Die Vorlage ist zu groß. Bitte die Lehrkraft fragen.")
-            invite.used_at = utcnow()
-            db.commit()
-        except Exception:
-            pid = p.id
-            db.rollback()
-            from ..services import delete_project_files
-            delete_project_files(settings, pid)
-            raise
+        p, personal_code = copy_from_template(db, settings, invite)
     workspace = db.get(Workspace, p.workspace_id) if p and p.workspace_id else None
     valid = p is not None and (not workspace or not workspace.password_hash or verify_password(body.password, workspace.password_hash))
     if not valid:
@@ -101,6 +115,52 @@ def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), s
         db.commit()
     token = make_student_token(settings.secret_key, p.id, student_binding(db, p), settings.student_token_hours)
     return {"token": token, "project_id": p.id, "read_only": bool(read_only_reason(db, p)), "personal_code": personal_code}
+
+
+class LtiBindIn(BaseModel):
+    assertion: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/play/lti-bind")
+def bind_lti(body: LtiBindIn, request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Zusicherung des LTI-Dienstes einlösen.
+
+    Bekanntes Pseudonym → vorhandenes Projekt; unbekannt → Kopie der Vorlage. Idempotent: dieselbe Person
+    bekommt immer dasselbe Projekt. Gespeichert wird nur ein Hash des Pseudonyms, kein Name und keine
+    Moodle-Kennung. Antwort wie bei `/claim`, damit der Editor denselben Weg geht.
+    """
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.rate_limiter.allow(f"lti-bind:{ip}", 300, 60):
+        raise HTTPException(429, "Zu viele Versuche")
+    if not settings.lti_bridge_secret:
+        raise HTTPException(503, "Der Moodle-Zugang ist nicht eingerichtet.")
+    claims = verify_lti_assertion(settings.lti_bridge_secret, body.assertion)
+    binding = str(claims.get("b") or "") if claims else ""
+    link_code = str(claims.get("l") or "") if claims else ""
+    if not binding or not link_code:
+        raise HTTPException(401, "Die Zusicherung ist nicht gültig oder abgelaufen.")
+    link = db.query(TemplateCode).filter_by(code_hash=hash_code(link_code), reusable=True).first()
+    if link is None or (link.expires_at and aware(link.expires_at) <= utcnow()):
+        raise HTTPException(401, "Die Zusicherung ist nicht gültig oder abgelaufen.")
+
+    key = external_key(binding)
+    project = None
+    existing = db.query(ExternalBinding).filter_by(key_hash=key).first()
+    if existing:
+        project = db.get(Project, existing.project_id)
+        if project is None:  # Projekt gelöscht: Bindung fällt mit weg
+            db.delete(existing)
+            db.commit()
+    if project is None:
+        project, personal_code = copy_from_template(db, settings, link)
+        db.add(ExternalBinding(key_hash=key, link_id=link.id, project_id=project.id))
+        log_audit(db, "system", "", "lti_bound", target=f"project:{project.id}", meta={"link": link.id})
+        db.commit()
+    else:
+        personal_code = None
+    require_active_code(db, project)
+    token = make_student_token(settings.secret_key, project.id, student_binding(db, project), settings.student_token_hours)
+    return {"token": token, "project_id": project.id, "read_only": bool(read_only_reason(db, project)), "personal_code": personal_code}
 
 
 @router.get("/play/project")

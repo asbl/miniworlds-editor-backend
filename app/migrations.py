@@ -50,6 +50,7 @@ def migrate(engine) -> None:
         "public_tasks": {"example_slug": "VARCHAR(64)"},
         "workspaces": {"password_hash": "VARCHAR(255)", "credential_version": "INTEGER NOT NULL DEFAULT 0"},
         "courses": {"archived_at": "DATETIME"},
+        "template_codes": {"reusable": "BOOLEAN NOT NULL DEFAULT 0"},
     }
     with engine.begin() as conn:
         # Git-Remotes wurden entfernt; gespeicherte Zugriffstokens nicht aufbewahren.

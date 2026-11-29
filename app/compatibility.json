@@ -19,7 +19,8 @@
     "code-passwords",
     "snapshot-preview",
     "server-history",
-    "share-requests"
+    "share-requests",
+    "lti-bind"
   ],
   "peer": {
     "repository": "asbl/miniworlds-editor",

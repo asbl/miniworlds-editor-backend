@@ -477,9 +477,11 @@
   $("select-all-projects").addEventListener("change",e=>{document.querySelectorAll(".project-select").forEach(c=>c.checked=e.target.checked);updateSelection();});
   $("projects-table").addEventListener("change",updateSelection);
   const updateCodeMode=()=>{
-    const template=$("project-create-form").access_mode.value==="template_once";
+    const mode=$("project-create-form").access_mode.value, template=mode!=="project";
     document.querySelectorAll(".project-access-field").forEach(label=>label.hidden=template);
-    $("code-expiry-hint").textContent=template ? "Einmal gültig; die Kopie erhält einen eigenen Code." : "Das frühere Ablaufdatum gilt. Ohne Datum bleibt die relative Frist bestehen.";
+    $("code-expiry-hint").textContent = mode==="moodle_link"
+      ? "Bleibt gültig und liegt im Moodle-Kurs: je Kind entsteht beim Start eine eigene Kopie."
+      : template ? "Einmal gültig; die Kopie erhält einen eigenen Code." : "Das frühere Ablaufdatum gilt. Ohne Datum bleibt die relative Frist bestehen.";
   };
   $("project-create-form").access_mode.addEventListener("change",updateCodeMode);updateCodeMode();
   $("bulk-lock").addEventListener("click",guarded(()=>bulk({read_only:true})));$("bulk-unlock").addEventListener("click",guarded(()=>bulk({read_only:false})));
