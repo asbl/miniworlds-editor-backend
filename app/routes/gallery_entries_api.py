@@ -1,0 +1,482 @@
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import shutil
+import sys
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from ..audit import log_audit
+from ..config import Settings
+from ..deps import get_db, get_settings, require_admin, require_csrf, require_teacher
+from ..gallery_import import (
+    SLUG_RE,
+    backfill_gallery_entries,
+    clone_checkout,
+    create_import_project,
+    diff_manifests,
+    fetch_catalog,
+    first_image_asset_id,
+    ls_remote_head,
+    read_example,
+    refreeze_snapshot,
+    slugify,
+    temp_clone_dir,
+    validate_repo_url,
+)
+from ..models import GalleryEntry, Project, Snapshot, User, utcnow
+from ..services import ALLOWED_MEDIA, check_media_head, delete_project_cascade, snapshot_media_dir
+
+router = APIRouter(tags=["gallery-site"])  # öffentlich
+teacher_router = APIRouter(prefix="/api/teacher/gallery-entries", tags=["gallery-entries"], dependencies=[Depends(require_teacher), Depends(require_csrf)])
+admin_router = APIRouter(prefix="/api/admin/gallery-entries", tags=["admin-gallery-entries"], dependencies=[Depends(require_admin), Depends(require_csrf)])
+
+MAX_LIMIT = 100
+
+
+def _serialize(db: Session, e: GalleryEntry, detail: bool = False, public: bool = False) -> dict:
+    snap = db.get(Snapshot, e.snapshot_id) if e.snapshot_id else None
+    live = bool(snap and snap.active)
+    try:
+        files_count = len(json.loads(e.files_manifest or "{}"))
+    except ValueError:
+        files_count = 0
+    d = {
+        "id": e.id,
+        "slug": e.slug,
+        "title": e.title,
+        "description": e.description if detail else e.description[:300],
+        "category": e.category,
+        "tags": [t for t in (e.tags or "").split(",") if t],
+        "source_type": e.source_type,
+        "mode": e.mode,
+        "repo_url": e.repo_url,
+        "repo_path": e.repo_path,
+        "commit_sha": e.commit_sha,
+        "github_url": e.repo_url.replace(".git", "") if e.repo_url and e.repo_url.startswith("https://") else None,
+        "author_alias": e.author_alias,
+        "license": e.license,
+        "status": e.status,
+        "featured": e.featured,
+        "sort_order": e.sort_order,
+        "has_snapshot": live,
+        "files_count": files_count,
+        "page_url": f"/p/{e.slug}" if live else None,
+        "player_url": f"/player?public={e.slug}" if live else None,
+        "cover_url": f"/api/gallery/{e.slug}/cover",
+        "created_at": e.created_at.isoformat() if e.created_at else None,
+        "updated_at": e.updated_at.isoformat() if e.updated_at else None,
+    }
+    if not public:
+        d["published_by"] = e.published_by
+    return d
+
+
+# ---------- Öffentlich ----------
+
+
+@router.get("/api/gallery")
+def public_gallery(
+    request: Request,
+    q: str = "",
+    category: str = "",
+    source: str = "",
+    sort: str = "newest",
+    limit: int = 50,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    query = db.query(GalleryEntry).filter_by(status="published")
+    if q:
+        like = f"%{q.strip()[:100]}%"
+        query = query.filter(GalleryEntry.title.contains(like) | GalleryEntry.description.contains(like))
+    if category:
+        query = query.filter_by(category=category.strip()[:64])
+    if source in ("snapshot", "github"):
+        query = query.filter_by(source_type=source)
+    total = query.count()
+    if sort == "title":
+        query = query.order_by(GalleryEntry.title.asc())
+    elif sort == "featured":
+        query = query.order_by(GalleryEntry.featured.desc(), GalleryEntry.sort_order.asc(), GalleryEntry.created_at.desc())
+    else:
+        query = query.order_by(GalleryEntry.created_at.desc())
+    rows = query.limit(max(1, min(limit, MAX_LIMIT))).offset(max(0, offset)).all()
+    categories = [r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]]
+    return {"entries": [_serialize(db, e, public=True) for e in rows], "total": total, "categories": sorted(categories)}
+
+
+@router.get("/api/gallery/{slug}")
+def public_gallery_detail(slug: str, db: Session = Depends(get_db)):
+    e = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
+    if not e:
+        raise HTTPException(404, "Nicht in der Galerie")
+    return {"entry": _serialize(db, e, detail=True, public=True)}
+
+
+@router.get("/api/gallery/{slug}/cover")
+def public_gallery_cover(slug: str, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    e = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
+    if not e:
+        raise HTTPException(404, "Nicht in der Galerie")
+    if e.cover:
+        return Response(content=e.cover, media_type=e.cover_mime or "image/png", headers={"X-Content-Type-Options": "nosniff"})
+    if e.cover_asset_id and e.snapshot_id:
+        snap = db.get(Snapshot, e.snapshot_id)
+        if snap and snap.active:
+            try:
+                payload = json.loads(snap.payload)
+            except ValueError:
+                payload = {}
+            item = next((m for m in payload.get("media", []) if m.get("asset_id") == e.cover_asset_id), None)
+            if item:
+                path = snapshot_media_dir(settings, snap.id) / item["stored_name"]
+                if path.is_file():
+                    return FileResponse(path, media_type=item["mime"], headers={"X-Content-Type-Options": "nosniff"})
+    raise HTTPException(404, "Kein Cover vorhanden")
+
+
+class GalleryReportIn(BaseModel):
+    reason: str
+
+
+@router.post("/api/gallery/{slug}/report")
+def public_gallery_report(slug: str, body: GalleryReportIn, request: Request, db: Session = Depends(get_db)):
+    e = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
+    if not e:
+        raise HTTPException(404, "Nicht in der Galerie")
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.rate_limiter.allow(f"gallery-report:{ip}", 5, 300):
+        raise HTTPException(429, "Zu viele Meldungen")
+    log_audit(db, "anonymous", ip, "gallery_report", target=f"gallery:{e.id}",
+              meta={"slug": slug, "reason": body.reason[:1000]})
+    db.commit()
+    return {"ok": True, "message": "Danke — die Meldung wurde protokolliert."}
+
+
+# ---------- Lehrer ----------
+
+
+def _owned_entry(db: Session, teacher: User, eid: int) -> GalleryEntry:
+    e = db.get(GalleryEntry, eid)
+    if not e or e.published_by != teacher.id:
+        raise HTTPException(404, "Galerie-Eintrag nicht gefunden")
+    return e
+
+
+def _unique_slug(db: Session, slug: str) -> str:
+    slug = slug.strip().lower()
+    if not SLUG_RE.match(slug):
+        raise HTTPException(400, "Slug: nur a-z, 0-9, '-', 3-60 Zeichen")
+    if db.query(GalleryEntry).filter_by(slug=slug).first():
+        raise HTTPException(409, "Slug bereits vergeben")
+    if db.query(Snapshot).filter_by(slug=slug).first():
+        raise HTTPException(409, "Slug bereits von einem öffentlichen Projekt belegt")
+    return slug
+
+
+class CreateIn(BaseModel):
+    mode: str = "import"  # import | link
+    repo_url: str
+    repo_path: str | None = None
+    commit_sha: str | None = None
+    slug: str | None = None
+    title: str | None = None
+    description: str | None = None
+    category: str | None = None
+    tags: str | None = None
+    license: str | None = None
+    author_alias: str | None = None
+    status: str = "published"
+
+
+def _create_github_entry(db: Session, settings: Settings, teacher: User, body: CreateIn, *, repo_url: str, repo_path: str | None, commit_sha: str | None, name_hint: str) -> GalleryEntry:
+    if body.mode not in ("import", "link"):
+        raise HTTPException(400, "mode: import oder link")
+    if body.status not in ("published", "hidden"):
+        raise HTTPException(400, "status: published oder hidden")
+    if body.commit_sha and not re.fullmatch(r"[0-9a-f]{40}", body.commit_sha):
+        raise HTTPException(400, "commit_sha ungültig")
+    slug = _unique_slug(db, body.slug or slugify(name_hint) or f"beispiel-{secrets.token_hex(3)}")
+    url = validate_repo_url(repo_url, settings)
+    commit = commit_sha or body.commit_sha or ls_remote_head(url, settings)
+    entry = GalleryEntry(
+        slug=slug,
+        title=(body.title or name_hint)[:200] or slug,
+        description=(body.description or "")[:4000],
+        category=(body.category or "")[:64],
+        tags=",".join(t.strip()[:32] for t in (body.tags or "").split(",") if t.strip())[:255],
+        source_type="github",
+        mode=body.mode,
+        repo_url=url,
+        repo_path=(repo_path or body.repo_path or "")[:255] or None,
+        commit_sha=commit,
+        author_alias=(body.author_alias or "")[:128],
+        license=(body.license or "")[:64],
+        status=body.status,
+        published_by=teacher.id,
+    )
+    if body.mode == "import":
+        clone_dir = temp_clone_dir(settings)
+        try:
+            actual = clone_checkout(url, clone_dir, commit, settings)
+            ex = read_example(clone_dir, entry.repo_path, settings)
+            if not body.license:
+                entry.license = ex.license[:64]
+            if not body.description:
+                entry.description = ex.description[:4000]
+            p, snap = create_import_project(db, settings, teacher, entry.title, ex, slug, url, entry.license or "siehe GitHub-Repo")
+            entry.commit_sha = actual
+            entry.files_manifest = json.dumps(ex.manifest, ensure_ascii=False)
+            entry.snapshot_id = snap.id
+            entry.import_project_id = p.id
+            entry.cover_asset_id = first_image_asset_id(snap)
+        finally:
+            shutil.rmtree(clone_dir, ignore_errors=True)
+    db.add(entry)
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_imported" if body.mode == "import" else "gallery_linked",
+              target=f"gallery:{entry.id}", meta={"slug": slug, "repo": url, "mode": body.mode, "commit": entry.commit_sha})
+    return entry
+
+
+@teacher_router.get("")
+def my_gallery_entries(teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    rows = db.query(GalleryEntry).filter_by(published_by=teacher.id).order_by(GalleryEntry.id.desc()).all()
+    return {"entries": [_serialize(db, e, detail=True) for e in rows]}
+
+
+@teacher_router.get("/catalog")
+def gallery_catalog(request: Request, teacher: User = Depends(require_teacher), settings: Settings = Depends(get_settings)):
+    if not request.app.state.rate_limiter.allow(f"gallery-catalog:{teacher.id}", 30, 3600):
+        raise HTTPException(429, "Katalog wurde erst kürzlich geladen — bitte kurz warten.")
+    return {"examples": fetch_catalog(settings)}
+
+
+class FromCatalogIn(BaseModel):
+    name: str
+    mode: str = "import"
+    status: str = "published"
+
+
+@teacher_router.post("/from-catalog")
+def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
+        raise HTTPException(429, "Zu viele Importe — bitte später erneut versuchen.")
+    item = next((x for x in fetch_catalog(settings) if x["name"] == body.name), None)
+    if not item:
+        raise HTTPException(404, "Im Katalog nicht gefunden")
+    body_in = CreateIn(mode=body.mode, status=body.status, repo_url=item["repo_url"], commit_sha=item["commit"],
+                       slug=slugify(item["name"]) or None, title=item["title"] or None,
+                       description=item["description"] or None, category=item["category"] or None,
+                       license=item["license"] or None)
+    # repo_path bleibt leer: Das Einzel-Repo enthält das Beispiel an der Wurzel
+    # (item["path"] ist nur die Lage des Submoduls im Meta-Repository).
+    entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        from sqlalchemy.exc import IntegrityError
+        if isinstance(sys.exc_info()[1], IntegrityError):
+            raise HTTPException(409, "Slug bereits vergeben") from None
+        raise
+    return {"entry": _serialize(db, entry, detail=True)}
+
+
+@teacher_router.post("")
+def create_gallery_entry(body: CreateIn, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
+        raise HTTPException(429, "Zu viele Importe — bitte später erneut versuchen.")
+    name_hint = (body.title or "").strip() or (body.repo_url.rstrip("/").split("/")[-1].removesuffix(".git")) or "beispiel"
+    entry = _create_github_entry(db, settings, teacher, body, repo_url=body.repo_url, repo_path=body.repo_path, commit_sha=body.commit_sha, name_hint=name_hint)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        from sqlalchemy.exc import IntegrityError
+        if isinstance(sys.exc_info()[1], IntegrityError):
+            raise HTTPException(409, "Slug bereits vergeben") from None
+        raise
+    return {"entry": _serialize(db, entry, detail=True)}
+
+
+class PatchIn(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    category: str | None = None
+    tags: str | None = None
+    license: str | None = None
+    author_alias: str | None = None
+    featured: bool | None = None
+    sort_order: int | None = None
+    status: str | None = None
+
+
+@teacher_router.patch("/{eid}")
+def patch_gallery_entry(eid: int, body: PatchIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    e = _owned_entry(db, teacher, eid)
+    if body.title is not None:
+        if not body.title.strip():
+            raise HTTPException(400, "Titel darf nicht leer sein")
+        e.title = body.title.strip()[:200]
+    if body.description is not None:
+        e.description = body.description[:4000]
+    if body.category is not None:
+        e.category = body.category.strip()[:64]
+    if body.tags is not None:
+        e.tags = ",".join(t.strip()[:32] for t in body.tags.split(",") if t.strip())[:255]
+    if body.license is not None:
+        e.license = body.license.strip()[:64]
+    if body.author_alias is not None:
+        e.author_alias = body.author_alias.strip()[:128]
+    if body.featured is not None:
+        e.featured = body.featured
+    if body.sort_order is not None:
+        e.sort_order = max(0, min(body.sort_order, 100000))
+    if body.status is not None:
+        if body.status not in ("published", "hidden"):
+            raise HTTPException(400, "status: published oder hidden")
+        e.status = body.status
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_entry_updated", target=f"gallery:{e.id}", meta={"slug": e.slug})
+    db.commit()
+    return {"entry": _serialize(db, e, detail=True)}
+
+
+@teacher_router.post("/{eid}/publish")
+def publish_entry(eid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    e = _owned_entry(db, teacher, eid)
+    e.status = "published"
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_published", target=f"gallery:{e.id}", meta={"slug": e.slug})
+    db.commit()
+    return {"ok": True, "status": e.status}
+
+
+@teacher_router.post("/{eid}/hide")
+def hide_entry(eid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    e = _owned_entry(db, teacher, eid)
+    e.status = "hidden"
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_hidden", target=f"gallery:{e.id}", meta={"slug": e.slug})
+    db.commit()
+    return {"ok": True, "status": e.status}
+
+
+@teacher_router.post("/{eid}/refresh")
+def refresh_entry(eid: int, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Holt den neuesten Stand des GitHub-Repos; antwortet mit der Diff-Liste."""
+    e = _owned_entry(db, teacher, eid)
+    if e.source_type != "github" or e.mode != "import" or not e.snapshot_id or not e.import_project_id:
+        raise HTTPException(409, "Nur importierte GitHub-Einträge können aktualisiert werden")
+    if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
+        raise HTTPException(429, "Zu viele Importe — bitte später erneut versuchen.")
+    snap = db.get(Snapshot, e.snapshot_id)
+    if not snap:
+        raise HTTPException(409, "Snapshot nicht mehr vorhanden")
+    new_sha = ls_remote_head(e.repo_url, settings)
+    if new_sha == e.commit_sha:
+        return {"changed": [], "commit_sha": e.commit_sha, "version": snap.version}
+    clone_dir = temp_clone_dir(settings)
+    try:
+        actual = clone_checkout(e.repo_url, clone_dir, new_sha, settings)
+        ex = read_example(clone_dir, e.repo_path, settings)
+    finally:
+        shutil.rmtree(clone_dir, ignore_errors=True)
+    changed = diff_manifests(e.files_manifest, ex.manifest)
+    p = db.get(Project, e.import_project_id)
+    if not p:
+        raise HTTPException(409, "Import-Projekt nicht mehr vorhanden")
+    refreeze_snapshot(db, settings, snap, p, ex, e.repo_url, e.license or ex.license or "siehe GitHub-Repo")
+    e.commit_sha = actual
+    e.files_manifest = json.dumps(ex.manifest, ensure_ascii=False)
+    if not e.description:
+        e.description = ex.description[:4000]
+    e.cover_asset_id = first_image_asset_id(snap)
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_refreshed", target=f"gallery:{e.id}",
+              meta={"slug": e.slug, "commit": actual, "changed": len(changed)})
+    db.commit()
+    return {"changed": changed, "commit_sha": actual, "version": snap.version}
+
+
+@teacher_router.post("/{eid}/cover")
+async def upload_cover(eid: int, request: Request, file: UploadFile = File(...), teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    e = _owned_entry(db, teacher, eid)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_MEDIA or not ALLOWED_MEDIA[ext][0].startswith("image/"):
+        raise HTTPException(400, "Nur Bilddateien erlaubt: " + ", ".join(sorted(k for k, v in ALLOWED_MEDIA.items() if v[0].startswith("image/"))))
+    head = await file.read(16)
+    if not check_media_head(head, ext):
+        raise HTTPException(400, "Dateiinhalt passt nicht zum Typ (Magic-Bytes-Prüfung)")
+    content = head + await file.read(settings.gallery_cover_max_bytes + 1)
+    if len(content) > settings.gallery_cover_max_bytes:
+        raise HTTPException(413, f"Cover zu groß (max {settings.gallery_cover_max_bytes // 1048576} MB)")
+    e.cover = content
+    e.cover_mime = ALLOWED_MEDIA[ext][0]
+    e.updated_at = utcnow()
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_cover_uploaded", target=f"gallery:{e.id}")
+    db.commit()
+    return {"ok": True, "bytes": len(content)}
+
+
+@teacher_router.delete("/{eid}/cover")
+def delete_cover(eid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    e = _owned_entry(db, teacher, eid)
+    e.cover = None
+    e.cover_mime = ""
+    e.updated_at = utcnow()
+    db.commit()
+    return {"ok": True}
+
+
+@teacher_router.delete("/{eid}")
+def delete_entry(eid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    e = _owned_entry(db, teacher, eid)
+    if e.import_project_id:
+        p = db.get(Project, e.import_project_id)
+        if p:
+            delete_project_cascade(db, settings, p)
+    db.delete(e)
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_entry_deleted", target=f"gallery:{eid}", meta={"slug": e.slug})
+    db.commit()
+    return {"ok": True}
+
+
+@teacher_router.post("/backfill")
+def run_backfill(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Einmalig: aktive Snapshots ohne Galerie-Eintrag als versteckte Einträge anlegen."""
+    count = backfill_gallery_entries(db, settings)
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_backfilled", meta={"created": count})
+    return {"created": count}
+
+
+# ---------- Admin: Moderation ----------
+
+
+@admin_router.get("")
+def admin_gallery_entries(db: Session = Depends(get_db)):
+    rows = db.query(GalleryEntry).order_by(GalleryEntry.id.desc()).all()
+    return {"entries": [_serialize(db, e, detail=True) for e in rows]}
+
+
+class AdminHideIn(BaseModel):
+    hidden: bool
+
+
+@admin_router.post("/{eid}/hide")
+def admin_hide_entry(eid: int, body: AdminHideIn, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    e = db.get(GalleryEntry, eid)
+    if not e:
+        raise HTTPException(404, "Nicht gefunden")
+    e.status = "hidden" if body.hidden else "published"
+    log_audit(db, "admin", f"user:{admin.id}", "gallery_entry_hidden" if body.hidden else "gallery_entry_unhidden",
+              target=f"gallery:{eid}", meta={"slug": e.slug, "title": e.title})
+    db.commit()
+    return {"ok": True, "status": e.status}

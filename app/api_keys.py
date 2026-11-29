@@ -104,6 +104,9 @@ def required_scope(method: str, path: str, with_code: bool = False) -> str | Non
         return "codes" if with_code or rest.endswith("/code") else "read"
     if first == "tasks":
         return "tasks" if write else ("codes" if rest.endswith("/submissions") else "read")
+    if first == "gallery-entries":
+        # Galerie-Einträge (Beispiele) gehören zum Bereich „shares“ (Veröffentlichung).
+        return "shares" if write else "read"
     if first in ("submissions", "gallery"):
         return "tasks" if write else "read"
     return None

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project, require_admin, require_csrf, require_teacher
-from ..models import MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
+from ..models import GalleryEntry, MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
 from .gallery_api import publish_task_record
 from ..security import decrypt_code
 from ..services import compute_used_bytes, project_media_dir, snapshot_media_dir
@@ -156,8 +156,11 @@ def _freeze_snapshot(db: Session, settings: Settings, p: Project, slug: str, sr:
     files = json.loads(save.payload).get("files") if save else None
     frozen_media = {}
     for asset in media_rows:
-        name = media_name(asset.id, asset.orig_name)
         if files is not None:
+            name = media_name(asset.id, asset.orig_name)
+            if name not in files:
+                # GitHub-Importe behalten die Repo-Pfade (z. B. images/foo.png) als Schlüssel.
+                name = asset.orig_name
             if name not in files:
                 continue
             frozen_media[asset.id] = base64.b64decode(files[name])
@@ -241,6 +244,53 @@ def reject_share(rid: int, teacher: User = Depends(require_teacher), db: Session
     return {"ok": True, "status": "rejected"}
 
 
+class FeatureIn(BaseModel):
+    author_alias: str | None = None
+    title: str | None = None
+    category: str | None = None
+    tags: str | None = None
+
+
+@teacher_router.post("/share-requests/{rid}/feature")
+def feature_share(
+    rid: int,
+    body: FeatureIn,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """Nimmt einen genehmigten Schüler-Antrag in die öffentliche Galerie auf (nur Alias, nie Name/Code)."""
+    from ..gallery_import import first_image_asset_id
+
+    sr = _owned_share_request(db, teacher, rid)
+    if sr.status != "approved" or not sr.slug:
+        raise HTTPException(409, "Nur freigegebene Anträge können in die Galerie aufgenommen werden")
+    snap = db.query(Snapshot).filter_by(slug=sr.slug, active=True).order_by(Snapshot.version.desc()).first()
+    if not snap:
+        raise HTTPException(409, "Kein aktiver Snapshot vorhanden")
+    if db.query(GalleryEntry).filter_by(slug=sr.slug).first():
+        raise HTTPException(409, "Für diese Freigabe existiert bereits ein Galerie-Eintrag")
+    p = db.get(Project, sr.project_id)
+    entry = GalleryEntry(
+        slug=sr.slug,
+        title=((body.title or "").strip() or (p.title if p else "") or f"Beispiel {sr.slug}")[:200],
+        source_type="snapshot",
+        mode="snapshot",
+        snapshot_id=snap.id,
+        author_alias=(body.author_alias or "")[:128],
+        category=(body.category or "")[:64],
+        tags=",".join(t.strip()[:32] for t in (body.tags or "").split(",") if t.strip())[:255],
+        license="plattform-intern (nur kopieren)",
+        status="published",
+        published_by=teacher.id,
+        cover_asset_id=first_image_asset_id(snap),
+    )
+    db.add(entry)
+    log_audit(db, "teacher", f"user:{teacher.id}", "gallery_featured", target=f"gallery:{entry.id}",
+              meta={"slug": sr.slug, "share": sr.id, "project": sr.project_id})
+    db.commit()
+    return {"ok": True, "slug": entry.slug, "url": f"/p/{entry.slug}", "player_url": f"/player?public={entry.slug}"}
+
+
 @teacher_router.post("/share-requests/{rid}/revoke")
 def revoke_share(rid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
     sr = _owned_share_request(db, teacher, rid)
@@ -250,6 +300,8 @@ def revoke_share(rid: int, teacher: User = Depends(require_teacher), db: Session
         snap = db.query(Snapshot).filter_by(slug=sr.slug, active=True).first()
         if snap:
             snap.active = False
+            # Galerie-Einträge, die auf diesen Snapshot zeigen, werden mit versteckt.
+            db.query(GalleryEntry).filter_by(snapshot_id=snap.id, status="published").update({"status": "hidden"})
     sr.status = "revoked"
     sr.decided_at = utcnow()
     sr.decided_by = teacher.id

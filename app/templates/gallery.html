@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}miniworlds Galerie{% endblock %}
+{% block scripts %}<script src="/static/gallery.js" defer></script>{% endblock %}
+{% block content %}
+<h1>Galerie</h1>
+<p class="muted">Beispiele aus der Community und aus GitHub — starten, ansehen oder für die eigene Klasse kopieren.</p>
+<div class="filter-bar">
+  <label>Suche <input id="g-q" placeholder="Titel oder Beschreibung"></label>
+  <label>Kategorie <select id="g-category"><option value="">Alle</option></select></label>
+  <label>Quelle <select id="g-source"><option value="">Alle</option><option value="snapshot">Community</option><option value="github">GitHub</option></select></label>
+  <label>Sortierung <select id="g-sort"><option value="newest">Neueste</option><option value="featured">Empfohlen</option><option value="title">Titel A–Z</option></select></label>
+  <button id="g-search" type="button">Suchen</button>
+</div>
+<p id="g-status" role="status" aria-live="polite"></p>
+<div id="g-grid" class="gallery-grid"></div>
+<button id="g-more" type="button" class="secondary" hidden>Mehr laden</button>
+<details class="panel"><summary>Eintrag melden</summary>
+  <form id="g-report-form">
+    <label>Grund <input name="reason" required></label>
+    <input type="hidden" name="slug">
+    <button>Melden</button>
+  </form>
+  <p id="g-report-msg" role="status"></p>
+</details>
+{% endblock %}

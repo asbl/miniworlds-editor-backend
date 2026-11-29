@@ -19,7 +19,7 @@ from .maintenance import run_maintenance
 from .locking import async_write_lock, storage_lock
 from .services import cleanup_orphan_snapshots
 from .request_limits import buffer_request
-from .routes import admin_api, api_key_api, auth_api, gallery_api, offer_api, pages, play_api, player_api, share_api, teacher_api
+from .routes import admin_api, api_key_api, auth_api, gallery_api, gallery_entries_api, offer_api, pages, play_api, player_api, share_api, teacher_api
 from .security import RateLimiter, decrypt_code, encryption_key_check, hash_password
 from .yearly import get_setting, set_setting
 
@@ -131,6 +131,9 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
     app.include_router(share_api.admin_router)
     app.include_router(gallery_api.router)
     app.include_router(gallery_api.admin_router)
+    app.include_router(gallery_entries_api.router)
+    app.include_router(gallery_entries_api.teacher_router)
+    app.include_router(gallery_entries_api.admin_router)
     app.include_router(offer_api.router)
     app.include_router(player_api.router)
 
@@ -168,7 +171,14 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
             "style-src 'self' 'unsafe-inline'; "
             f"frame-src {editor_origin}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         )
-        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith(("/api/", "/teacher", "/play", "/admin")) else "no-cache"
+        # Öffentliche, read-only Galerie-Endpunkte dürfen kurz gecacht werden.
+        path = request.url.path
+        if request.method == "GET" and (path == "/api/gallery" or (path.startswith("/api/gallery/") and not path.endswith("/report"))):
+            response.headers["Cache-Control"] = "public, max-age=60"
+        elif path == "/gallery":
+            response.headers["Cache-Control"] = "public, max-age=60"
+        else:
+            response.headers["Cache-Control"] = "no-store" if path.startswith(("/api/", "/teacher", "/play", "/admin")) else "no-cache"
         if state.settings.cookie_secure:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response

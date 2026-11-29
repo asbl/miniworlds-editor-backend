@@ -31,6 +31,17 @@ class Settings:
     api_key_max_days: int = 90  # längste Laufzeit eines Lehrer-API-Schlüssels
     api_key_retention_days: int = 30  # wie lange abgelaufene Schlüssel sichtbar bleiben
     api_key_rate_per_minute: int = 120  # Anfragen je Schlüssel und Minute
+    gallery_url: str = "https://gallery.miniworlds.opencoding.de"  # öffentliche Galerie-Subdomain
+    launch_host: str = "miniworlds.opencoding.de"  # Host, auf dem GET / die Launch-Page zeigt
+    docs_url: str = "https://github.com/asbl/miniworlds"  # Doku-Link der Launch-Page
+    gallery_catalog_url: str = "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"
+    gallery_repo_allowlist: str = "asbl/"  # kommagetrennte Owner-Präfixe, die importiert werden dürfen
+    gallery_allow_file_urls: bool = False  # file://-Remotes nur für lokale Tests
+    gallery_max_files: int = 2000  # Dateilimit pro importiertem Beispiel
+    gallery_max_total_bytes: int = 50 * 1024 * 1024  # Gesamtlimit pro importiertem Beispiel
+    gallery_clone_timeout: int = 120  # Sekunden für git-Operationen beim Import
+    gallery_imports_per_hour: int = 20  # Importe je Lehrkraft und Stunde
+    gallery_cover_max_bytes: int = 5 * 1024 * 1024  # manuelles Galerie-Cover
 
     def validate(self) -> None:
         from urllib.parse import urlsplit
@@ -46,6 +57,16 @@ class Settings:
             raise ValueError("API_KEY_RETENTION_DAYS muss mindestens 1 sein.")
         if self.api_key_rate_per_minute < 1:
             raise ValueError("API_KEY_RATE_PER_MINUTE muss mindestens 1 sein.")
+        for name in ("gallery_max_files", "gallery_max_total_bytes", "gallery_clone_timeout", "gallery_imports_per_hour", "gallery_cover_max_bytes"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name.upper()} muss größer als null sein.")
+        if self.gallery_max_total_bytes < 1024 * 1024:
+            raise ValueError("GALLERY_MAX_TOTAL_BYTES muss mindestens 1 MiB betragen.")
+        from urllib.parse import urlsplit as _us
+        for name in ("gallery_url", "docs_url", "gallery_catalog_url"):
+            u = _us(getattr(self, name))
+            if not u.scheme or not u.hostname or u.scheme not in ("https", "http"):
+                raise ValueError(f"{name.upper()} muss eine vollständige URL sein.")
         if not self.secret_key.strip():
             raise ValueError("SECRET_KEY fehlt. Einen dauerhaften Schlüssel konfigurieren und mit den Sicherungen aufbewahren.")
         for name in ("audit_retention_days", "history_max_bytes", "submission_max_versions", "submission_max_bytes", "max_request_bytes"):
@@ -84,6 +105,17 @@ def load_settings() -> Settings:
         api_key_max_days=int(os.environ.get("API_KEY_MAX_DAYS", "90")),
         api_key_retention_days=int(os.environ.get("API_KEY_RETENTION_DAYS", "30")),
         api_key_rate_per_minute=int(os.environ.get("API_KEY_RATE_PER_MINUTE", "120")),
+        gallery_url=os.environ.get("GALLERY_URL", "https://gallery.miniworlds.opencoding.de"),
+        launch_host=os.environ.get("LAUNCH_HOST", "miniworlds.opencoding.de"),
+        docs_url=os.environ.get("DOCS_URL", "https://github.com/asbl/miniworlds"),
+        gallery_catalog_url=os.environ.get("GALLERY_CATALOG_URL", "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"),
+        gallery_repo_allowlist=os.environ.get("GALLERY_REPO_ALLOWLIST", "asbl/"),
+        gallery_allow_file_urls=os.environ.get("GALLERY_ALLOW_FILE_URLS", "0") == "1",
+        gallery_max_files=int(os.environ.get("GALLERY_MAX_FILES", "2000")),
+        gallery_max_total_bytes=int(os.environ.get("GALLERY_MAX_TOTAL_BYTES", str(50 * 1024 * 1024))),
+        gallery_clone_timeout=int(os.environ.get("GALLERY_CLONE_TIMEOUT", "120")),
+        gallery_imports_per_hour=int(os.environ.get("GALLERY_IMPORTS_PER_HOUR", "20")),
+        gallery_cover_max_bytes=int(os.environ.get("GALLERY_COVER_MAX_BYTES", str(5 * 1024 * 1024))),
     )
     settings.validate()
     return settings
