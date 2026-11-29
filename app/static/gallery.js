@@ -37,6 +37,7 @@
       <p>${esc(e.short_description || "")}</p>`;
     const actions = document.createElement("p"); actions.className = "gallery-card-actions";
     if (e.player_url) { const a = document.createElement("a"); a.href = e.player_url; a.textContent = "Starten"; a.className = "button"; a.target = "_blank"; a.rel = "noopener"; actions.append(a); }
+    if (e.edit_url) { const a = document.createElement("a"); a.href = e.edit_url; a.textContent = "Bearbeiten"; a.className = "button secondary"; a.target = "_blank"; a.rel = "noopener"; actions.append(a); }
     if (e.page_url) { const a = document.createElement("a"); a.href = e.page_url; a.textContent = "Ansehen"; a.className = "button secondary"; actions.append(a); }
     if (e.github_url) { const a = document.createElement("a"); a.href = e.github_url; a.textContent = "GitHub"; a.target = "_blank"; a.rel = "noopener"; a.className = "button secondary"; actions.append(a); }
     const report = document.createElement("button"); report.type = "button"; report.className = "secondary"; report.textContent = "Melden";
