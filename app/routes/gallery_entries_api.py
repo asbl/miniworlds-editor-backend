@@ -6,6 +6,7 @@ import secrets
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -77,6 +78,15 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         "created_at": e.created_at.isoformat() if e.created_at else None,
         "updated_at": e.updated_at.isoformat() if e.updated_at else None,
     }
+    if live:
+        # Der Editor importiert Projekte per ?zip=…; die absolute URL zeigt auf
+        # den Backend-Host, damit der Galerie-Host keine Dateien ausliefern muss.
+        zip_url = f"{settings.base_url.rstrip('/')}/api/public/{quote(e.slug, safe='')}/zip"
+        d["zip_url"] = zip_url
+        d["edit_url"] = f"{settings.editor_url.rstrip('/')}/?" + urlencode({"zip": zip_url, "name": e.title})
+    else:
+        d["zip_url"] = None
+        d["edit_url"] = None
     if not public:
         d["published_by"] = e.published_by
         d["short_description_manual"] = e.short_description

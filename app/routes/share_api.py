@@ -7,11 +7,12 @@ import secrets
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..archives import project_zip
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project, require_admin, require_csrf, require_teacher
@@ -429,6 +430,31 @@ def public_payload(slug: str, db: Session = Depends(get_db)):
     payload = json.loads(snap.payload)
     media = [{**item, "filename": item.get("filename") or media_name(item["asset_id"], item["orig_name"])} for item in payload.get("media", [])]
     return payload | {"slug": snap.slug, "version": snap.version, "media": media}
+
+
+@router.get("/api/public/{slug}/zip")
+def public_zip(slug: str, request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Öffentlichen Snapshot als ZIP für den Standalone-Editor (?zip=…) bereitstellen."""
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.rate_limiter.allow(f"public-zip:{ip}", 60, 300):
+        raise HTTPException(429, "Zu viele ZIP-Anfragen — bitte kurz warten")
+    payload = public_payload(slug, db)  # 404, solange nicht öffentlich; ergänzt die Dateinamen der Medien
+    snap = _active_snapshot(db, slug)
+    media = []
+    for item in payload.get("media", []):
+        if item.get("content"):
+            media.append(item)
+            continue
+        path = snapshot_media_dir(settings, snap.id) / item["stored_name"]
+        if not path.is_file():
+            raise HTTPException(404, "Eine Mediendatei fehlt")
+        media.append({**item, "content": base64.b64encode(path.read_bytes()).decode()})
+    filename = re.sub(r"[^A-Za-z0-9._-]", "_", slug) or "project"
+    return Response(
+        content=project_zip({**payload, "media": media}),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="miniworlds-{filename}.zip"'},
+    )
 
 
 @router.get("/api/public/{slug}/media/{asset_id}")

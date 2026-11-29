@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -153,6 +154,38 @@ def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
     r = gclient.get("/api/gallery?source=github")
     assert [x["slug"] for x in r.json()["entries"]] == ["mein-beispiel"]
     assert gclient.get("/api/gallery?source=snapshot").json()["entries"] == []
+
+
+def test_edit_button_target_and_public_zip(gclient, gteacher, gsettings, tmp_path):
+    url = make_repo(tmp_path)
+    post_entry(gclient, gteacher, url, mode="import", slug="edit-zip", title="Mein Beispiel")
+    public = gclient.get("/api/gallery/edit-zip").json()["entry"]
+    # Der Edit-Button verweist auf den Standalone-Editor mit einem absoluten ZIP-Link.
+    assert public["edit_url"].startswith(gsettings.editor_url + "/?")
+    assert "zip=http%3A%2F%2Ftest%2Fapi%2Fpublic%2Fedit-zip%2Fzip" in public["edit_url"]
+    assert "name=Mein+Beispiel" in public["edit_url"]
+    assert public["zip_url"] == "http://test/api/public/edit-zip/zip"
+    # Der Editor darf das ZIP cross-origin laden.
+    r = gclient.get("/api/public/edit-zip/zip", headers={"Origin": gsettings.editor_url})
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert r.headers["access-control-allow-origin"] == gsettings.editor_url
+    assert r.headers["content-disposition"] == 'attachment; filename="miniworlds-edit-zip.zip"'
+    with zipfile.ZipFile(io.BytesIO(r.content)) as archive:
+        names = set(archive.namelist())
+        assert {"main.py", "images/bild.png", "project.json", "licenses.json"} <= names
+        assert b"hallo welt" in archive.read("main.py")
+    # Reine Link-Einträge haben kein Snapshot und damit keinen Edit-Button.
+    post_entry(gclient, gteacher, url, mode="link", slug="nur-link-2")
+    assert gclient.get("/api/gallery/nur-link-2").json()["entry"]["edit_url"] is None
+    assert gclient.get("/api/public/nur-link-2/zip").status_code == 404
+
+
+def test_public_zip_rate_limited(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    post_entry(gclient, gteacher, url, mode="import", slug="zip-limit")
+    for _ in range(60):
+        assert gclient.get("/api/public/zip-limit/zip").status_code == 200
+    assert gclient.get("/api/public/zip-limit/zip").status_code == 429
 
 
 def test_repo_url_validation_and_allowlist(gclient, gteacher, tmp_path):

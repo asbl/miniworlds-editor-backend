@@ -167,7 +167,11 @@ The catalog for one-click imports is `gallery.json` in the meta repository
 entries for pre-existing active snapshots. Teacher endpoints live under
 `/api/teacher/gallery-entries` and need the `shares` API-key scope; admins moderate under
 `/api/admin/gallery-entries`. Public reports (`POST /api/gallery/{slug}/report`) are rate limited
-and land in the audit log.
+and land in the audit log. Each published snapshot in the gallery offers "Starten" (the player)
+and "Bearbeiten": the latter links to the standalone editor with `?zip=/api/public/<slug>/zip&name=…`,
+so the example is imported as a local, editable project there. `GET /api/public/{slug}/zip` is
+public, CORS-enabled for the configured editor origins and rate limited per IP; link-only entries
+have no snapshot and therefore no play/edit buttons.
 
 ## Compatibility and updates
 
