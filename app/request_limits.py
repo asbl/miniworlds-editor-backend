@@ -15,6 +15,8 @@ async def buffer_request(request, settings):
         limit = settings.max_request_bytes if path == "/api/play/save" else 1024 * 1024
     if path == "/api/play/media":
         limit = MAX_MEDIA_FILE_BYTES + 128 * 1024
+    if path.startswith("/api/teacher/gallery-entries/") and path.endswith(("/cover", "/screenshot")):
+        limit = settings.gallery_cover_max_bytes + 128 * 1024
     try:
         length = int(request.headers.get("content-length", "0"))
         if length < 0:

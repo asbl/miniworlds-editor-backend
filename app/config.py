@@ -43,7 +43,7 @@ class Settings:
     gallery_max_total_bytes: int = 50 * 1024 * 1024  # Gesamtlimit pro importiertem Beispiel
     gallery_clone_timeout: int = 120  # Sekunden für git-Operationen beim Import
     gallery_imports_per_hour: int = 100  # Importe je Lehrkraft und Stunde (Bulk-Import des Katalogs inklusive)
-    gallery_cover_max_bytes: int = 5 * 1024 * 1024  # manuelles Galerie-Cover
+    gallery_cover_max_bytes: int = 5 * 1024 * 1024  # manuelles Galerie-Cover bzw. Screenshot
 
     def gallery_hosts(self) -> set[str]:
         """Hosts, auf denen GET / die Galerie zeigt (kanonischer Host + Aliase)."""

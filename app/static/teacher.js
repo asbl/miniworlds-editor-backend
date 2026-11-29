@@ -373,7 +373,7 @@
       const card = document.createElement("article"); card.className = "task-card";
       card.innerHTML = `<h4>${esc(e.title)} <small>· ${esc(e.slug)}</small></h4>
         <p class="muted">${esc({published:"Öffentlich",hidden:"Versteckt"}[e.status]||e.status)} · ${esc(e.source_type==="github" ? (e.mode==="link" ? "GitHub-Link" : "GitHub-Import") : "Community")}${e.category ? " · " + esc(e.category) : ""}${e.license ? " · Lizenz: " + esc(e.license) : ""}${e.commit_sha ? " · Commit " + esc(e.commit_sha.slice(0,8)) : ""}${e.files_count ? " · " + e.files_count + " Dateien" : ""}</p>
-        <p class="muted">${esc(e.description || "")}</p>`;
+        <p class="muted">${esc(e.short_description || "Keine Kurzbeschreibung")}</p>`;
       const actions = document.createElement("div"); actions.className = "task-controls";
       if (e.page_url) actions.append(link("Ansehen", e.page_url));
       if (e.player_url) actions.append(link("Starten", e.player_url));
@@ -387,7 +387,8 @@
         const category = prompt("Kategorie:", e.category); if (category === null) return;
         const alias = prompt("Autor-Alias:", e.author_alias); if (alias === null) return;
         const license = prompt("Lizenz:", e.license); if (license === null) return;
-        await write(`/api/teacher/gallery-entries/${e.id}`, "PATCH", { title, category, author_alias: alias, license }); await refresh();
+        const short_description = prompt("Kurzbeschreibung (Was erwartet beim Starten? Leer = automatisch):", e.short_description_manual); if (short_description === null) return;
+        await write(`/api/teacher/gallery-entries/${e.id}`, "PATCH", { title, category, author_alias: alias, license, short_description }); await refresh();
       }));
       actions.append(button("Cover hochladen", () => {
         const input = document.createElement("input"); input.type = "file"; input.accept = "image/*";

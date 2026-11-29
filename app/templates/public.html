@@ -3,7 +3,7 @@
 {% block content %}
 <h2>{{ slug }}</h2>
 <p class="muted">Veröffentlichte Version {{ version }} · {{ frozen_at }}</p>
-<p><a href="/player?public={{ slug }}" target="_blank" rel="noopener">Projekt starten</a></p>
+<p><a href="{{ player_url }}" target="_blank" rel="noopener">Projekt starten</a></p>
 
 {% if save and save.source %}
 <h3>Programm</h3>

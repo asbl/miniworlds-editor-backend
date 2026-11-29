@@ -34,9 +34,9 @@
     const body = document.createElement("div"); body.className = "gallery-card-body";
     body.innerHTML = `<h3>${esc(e.title)}</h3>
       <p class="muted">${esc(e.category || "Allgemein")}${e.author_alias ? " · von " + esc(e.author_alias) : ""}${e.license ? " · " + esc(e.license) : ""}</p>
-      <p>${esc(e.description || "")}</p>`;
+      <p>${esc(e.short_description || "")}</p>`;
     const actions = document.createElement("p"); actions.className = "gallery-card-actions";
-    if (e.player_url) { const a = document.createElement("a"); a.href = e.player_url; a.textContent = "Starten"; a.className = "button"; actions.append(a); }
+    if (e.player_url) { const a = document.createElement("a"); a.href = e.player_url; a.textContent = "Starten"; a.className = "button"; a.target = "_blank"; a.rel = "noopener"; actions.append(a); }
     if (e.page_url) { const a = document.createElement("a"); a.href = e.page_url; a.textContent = "Ansehen"; a.className = "button secondary"; actions.append(a); }
     if (e.github_url) { const a = document.createElement("a"); a.href = e.github_url; a.textContent = "GitHub"; a.target = "_blank"; a.rel = "noopener"; a.className = "button secondary"; actions.append(a); }
     const report = document.createElement("button"); report.type = "button"; report.className = "secondary"; report.textContent = "Melden";

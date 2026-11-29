@@ -132,14 +132,31 @@ Gallery entries (`gallery_entries`) reference either a frozen snapshot (student 
 a teacher via `POST /api/teacher/share-requests/{id}/feature`, shown with an alias only — revoking
 the share hides the entry) or a GitHub example. GitHub examples come in two modes: `link` (only the
 repo link is shown) or `import` (default: shallow clone, converted into the editor project format,
-frozen as a snapshot — playable at `/player?public=<slug>`, licensed media frozen with it). Repo
+frozen as a snapshot — playable at `/player?public=<slug>`, licensed media frozen with it). Player
+links (`player_url` in the gallery API, `/p/<slug>`, `/t/<slug>`) are absolute on `BASE_URL` and open
+in a new tab: the editor only allows `frame-ancestors` from the backend host, so `/player` on a
+gallery host 307-redirects to `BASE_URL`. Repo
 URLs must be `https://github.com/<owner>/<repo>` with the owner on `GALLERY_REPO_ALLOWLIST`
 (default `asbl/`); `file://` is only accepted with `GALLERY_ALLOW_FILE_URLS=1` (tests). Limits:
 `GALLERY_MAX_FILES`, `GALLERY_MAX_TOTAL_BYTES`, `GALLERY_CLONE_TIMEOUT`,
 `GALLERY_IMPORTS_PER_HOUR` per teacher; symlinks in the repo are rejected. `POST …/refresh`
 re-imports the current HEAD and answers with the changed-file diff; the pinned `commit_sha` is
-stored per entry. The cover image is the first image of the snapshot by default; teachers can
-upload their own (`POST …/cover`, image magic-byte checked, `GALLERY_COVER_MAX_BYTES`).
+stored per entry.
+
+The cover is, in this order: the teacher's own upload (`POST …/cover`, image magic-byte checked,
+`GALLERY_COVER_MAX_BYTES`), a screenshot of the running program (`POST …/screenshot`, PNG; dropped
+when a refresh changes files), else the first image of the snapshot. The backend never runs gallery
+code itself: `scripts/gallery_screenshots.py` runs it in a sandboxed browser on a trusted machine
+(e.g. as a cron job) and uploads the image.
+
+```bash
+pip install playwright && playwright install chromium
+MINIWORLDS_API_KEY=… python scripts/gallery_screenshots.py https://miniworlds.opencoding.de
+```
+
+It handles the key owner's playable entries without cover or screenshot (`--force` redoes
+screenshots). The card text is `short_description` (editable, `PATCH`); if empty it is derived from
+the description or README plus the detected keyboard/mouse controls.
 
 The catalog for one-click imports is `gallery.json` in the meta repository
 `asbl/miniworlds_gallery` (`GALLERY_CATALOG_URL`): `scripts/split_examples.py` splits
