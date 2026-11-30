@@ -35,9 +35,34 @@ LICENSE_PATTERNS = [
     ("CC BY-NC", ("cc by-nc", "attribution-noncommercial")),
     ("CC BY", ("cc by", "attribution 4.0")),
     ("Apache-2.0", ("apache license",)),
-    ("MIT", ("mit license",)),
+    ("MIT", ("mit license", "permission is hereby granted, free of charge")),
     ("GPL", ("gnu general public license",)),
 ]
+
+LICENSE_FILENAMES = ("license", "licence", "copying")  # asset_licenses beschreibt Medien-Ausnahmen, nicht die Code-Lizenz
+
+
+def _license_text(directory: Path, recursive: bool) -> str:
+    text = ""
+    paths = directory.rglob("*") if recursive else directory.iterdir()
+    for p in paths:
+        if p.is_file() and p.name.lower().startswith(LICENSE_FILENAMES) and p.stat().st_size < 200_000:
+            text += p.read_text(errors="replace") + "\n"
+    return text
+
+
+def detect_license(src: Path, rel_path: str) -> str:
+    """Lizenz aus den Lizenzdateien des Beispiels lesen, sonst aus denen des Quell-Repos.
+
+    Erst zählt die Lizenz im Beispiel selbst (z. B. Medien-Ausnahmen wie CC BY-NC),
+    danach die Datei an der Repo-Wurzel (der Code steht meist unter MIT).
+    """
+    for directory, recursive in ((src / rel_path, True), (src, False)):
+        low = _license_text(directory, recursive).lower()
+        for label, needles in LICENSE_PATTERNS:
+            if any(n in low for n in needles):
+                return label
+    return ""
 
 
 def run(args, cwd=None, check=True, capture=True):
@@ -63,18 +88,6 @@ def find_examples(src: Path) -> list[tuple[str, str, str]]:
             if any(p.suffix == ".py" for p in sub.glob("*.py")):
                 examples.append((top.name, sub.name, f"{top.name}/{sub.name}"))
     return examples
-
-
-def detect_license(path: Path) -> str:
-    text = ""
-    for p in path.rglob("*"):
-        if p.is_file() and p.name.lower().startswith(("license", "licence", "copying", "asset_licenses")) and p.stat().st_size < 200_000:
-            text += p.read_text(errors="replace")
-    low = text.lower()
-    for label, needles in LICENSE_PATTERNS:
-        if any(n in low for n in needles):
-            return label
-    return ""
 
 
 def gh_repo_exists(owner: str, name: str) -> bool:
@@ -115,7 +128,7 @@ def main():
     for category, base, rel_path in examples:
         name = repo_name(args.prefix, category, base)
         title = base.replace("_", " ").replace("-", " ").strip()
-        license_label = detect_license(src / rel_path) or "siehe LICENSE.md im Repo"
+        license_label = detect_license(src, rel_path) or "siehe GitHub-Repo"
         branch = f"split-{name}"
         print(f"  split {rel_path} -> {args.owner}/{name}")
         run(["git", "subtree", "split", "--prefix", rel_path, "-b", branch], cwd=src)

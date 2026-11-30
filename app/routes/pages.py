@@ -17,6 +17,19 @@ router = APIRouter(tags=["pages"])
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
 
 
+def _launch_url(settings: Settings) -> str:
+    """Die Launch-Page (miniworlds.opencoding.de) — Ziel des „miniworlds“-Links in Kopfleisten."""
+    host = settings.launch_host.strip().rstrip("/")
+    return host if host.startswith(("http://", "https://")) else f"https://{host}"
+
+
+def _gallery_context(settings: Settings | None = None) -> dict:
+    context: dict = {"page": "gallery"}
+    if settings:
+        context["launch_url"] = _launch_url(settings)
+    return context
+
+
 @router.get("/", include_in_schema=False)
 def index(request: Request, settings: Settings = Depends(get_settings)):
     # Auf dem Launch-Host (miniworlds.opencoding.de) die Launch-Page zeigen,
@@ -32,13 +45,13 @@ def index(request: Request, settings: Settings = Depends(get_settings)):
             "teacher_url": settings.base_url.rstrip("/") + "/teacher",
         })
     if host and host in settings.gallery_hosts():
-        return TEMPLATES.TemplateResponse(request, "gallery.html", {"page": "gallery"})
+        return TEMPLATES.TemplateResponse(request, "gallery.html", _gallery_context(settings))
     return RedirectResponse("/play")
 
 
 @router.get("/gallery", response_class=HTMLResponse, include_in_schema=False)
-def gallery_page(request: Request):
-    return TEMPLATES.TemplateResponse(request, "gallery.html", {"page": "gallery"})
+def gallery_page(request: Request, settings: Settings = Depends(get_settings)):
+    return TEMPLATES.TemplateResponse(request, "gallery.html", _gallery_context(settings))
 
 
 @router.get("/healthz", include_in_schema=False)
@@ -144,6 +157,7 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
     editor = settings.editor_url.rstrip("/") + "/?" + urlencode({"embed": "1"})
     return TEMPLATES.TemplateResponse(request, "preview.html", {
         "page": "preview", "editor_url": editor, "endpoint": endpoint,
+        "launch_url": _launch_url(settings),
     })
 
 

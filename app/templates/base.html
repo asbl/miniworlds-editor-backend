@@ -7,8 +7,14 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-page="{{ page }}">
-<header>
-  <a class="brand" href="/play">miniworlds</a>
+<header{% if page == 'preview' %} class="compact"{% endif %}>
+  <a class="brand" href="{{ launch_url | default('/play') }}">miniworlds</a>
+  {% if page in ('gallery', 'preview') %}
+  <nav aria-label="Hauptnavigation">
+    <a href="/teacher"{% if page == 'teacher' %} aria-current="page"{% endif %}>Lehrerbereich</a>
+    <button id="logout-btn" type="button"{% if user is not defined %} hidden{% endif %}>Abmelden</button>
+  </nav>
+  {% else %}
   <nav aria-label="Hauptnavigation">
     <a href="/play"{% if page in ('play', 'player') %} aria-current="page"{% endif %}>Projekt öffnen</a>
     {% if user is defined and user.role == 'admin' %}
@@ -18,6 +24,7 @@
     {% endif %}
     <button id="logout-btn" type="button"{% if user is not defined %} hidden{% endif %}>Abmelden</button>
   </nav>
+  {% endif %}
 </header>
 <main>
 <p id="app-status" role="status" aria-live="polite"></p>

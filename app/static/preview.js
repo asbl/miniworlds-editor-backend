@@ -47,7 +47,7 @@
     }
     try {
       const files = await payload();
-      frame.contentWindow.postMessage({app:"miniworlds-editor", type:"load", id:"preview", files, readOnly:true, mode:"miniworlds"}, origin);
+      frame.contentWindow.postMessage({app:"miniworlds-editor", type:"load", id:"preview", files, readOnly:true, mode:"program"}, origin);
     } catch (error) { status.textContent = error.message; }
   });
   setTimeout(() => { if (!loading) status.textContent = "Der Editor antwortet nicht. Bitte die Einbettungsfreigabe und die kompatible Editor-Version prüfen."; }, 20000);

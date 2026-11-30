@@ -237,6 +237,13 @@ class CreateIn(BaseModel):
     status: str = "published"
 
 
+def _license_known(value: str | None) -> bool:
+    """Katalog-Werte wie „siehe LICENSE.md im Repo“ sind keine Lizenz —
+    dann zählt die Erkennung aus den Dateien des Repos."""
+    text = (value or "").strip().lower()
+    return bool(text) and not text.startswith(("siehe license", "siehe github"))
+
+
 def _create_github_entry(db: Session, settings: Settings, teacher: User, body: CreateIn, *, repo_url: str, repo_path: str | None, commit_sha: str | None, name_hint: str) -> GalleryEntry:
     if body.mode not in ("import", "link"):
         raise HTTPException(400, "mode: import oder link")
@@ -268,7 +275,7 @@ def _create_github_entry(db: Session, settings: Settings, teacher: User, body: C
         try:
             actual = clone_checkout(url, clone_dir, commit, settings)
             ex = read_example(clone_dir, entry.repo_path, settings)
-            if not body.license:
+            if not _license_known(body.license):
                 entry.license = ex.license[:64]
             if not body.description:
                 entry.description = ex.description[:4000]
@@ -480,9 +487,11 @@ def refresh_entry(eid: int, request: Request, teacher: User = Depends(require_te
         p = db.get(Project, e.import_project_id)
         if not p:
             raise HTTPException(409, "Import-Projekt nicht mehr vorhanden")
-        refreeze_snapshot(db, settings, snap, p, ex, e.repo_url, e.license or ex.license or "siehe GitHub-Repo")
+        refreeze_snapshot(db, settings, snap, p, ex, e.repo_url, (e.license if _license_known(e.license) else ex.license) or "siehe GitHub-Repo")
         e.commit_sha = actual
         e.files_manifest = json.dumps(ex.manifest, ensure_ascii=False)
+        if not _license_known(e.license):
+            e.license = ex.license[:64]
         if not e.description:
             e.description = ex.description[:4000]
         e.cover_asset_id = first_image_asset_id(snap)

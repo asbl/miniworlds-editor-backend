@@ -391,6 +391,41 @@ def test_launch_page_and_gallery_html(gclient, gteacher):
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60" and "g-grid" in r.text
 
 
+def test_gallery_header_links_launch_page_and_has_no_open_project(gclient):
+    # „miniworlds“ oben verweist auf die Launch-Page; „Projekt öffnen“ fehlt in der Galerie-Kopfzeile
+    r = gclient.get("/gallery")
+    assert "href=\"https://miniworlds.opencoding.de\"" in r.text
+    assert ">Projekt öffnen<" not in r.text
+    # auch die Galerie-Hosts liefern dieselbe Kopfzeile
+    r = gclient.get("/", headers={"host": "gallery.miniworlds.opencoding.de"})
+    assert "href=\"https://miniworlds.opencoding.de\"" in r.text and ">Projekt öffnen<" not in r.text
+
+
+def test_preview_header_is_compact(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    r = post_entry(gclient, gteacher, url, mode="import", slug="vorschau")
+    assert r.status_code == 200, r.text
+    r = gclient.get("/player?public=vorschau")
+    assert r.status_code == 200
+    assert '<header class="compact">' in r.text
+    assert ">Projekt öffnen<" not in r.text
+
+
+def test_catalog_placeholder_license_is_replaced_by_detected(gclient, gteacher, tmp_path, gsettings):
+    url = make_repo(tmp_path)  # LICENSE.md: CC0
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path / "exrepo", capture_output=True, text=True).stdout.strip()
+    catalog = {"examples": [{"name": "miniworlds-ex-test-exrepo", "title": "ExRepo", "category": "test",
+                             "path": "examples/test/exrepo", "repo_url": url, "commit": sha,
+                             "license": "siehe LICENSE.md im Repo", "description": "Test"}]}
+    cat_file = tmp_path / "gallery.json"
+    cat_file.write_text(json.dumps(catalog))
+    gsettings.gallery_catalog_url = "file://" + str(cat_file)
+    r = gclient.post("/api/teacher/gallery-entries/from-catalog", json={"name": "miniworlds-ex-test-exrepo", "mode": "import"},
+                     headers={"X-CSRF-Token": gteacher})
+    assert r.status_code == 200, r.text
+    assert r.json()["entry"]["license"] == "CC0"  # aus LICENSE.md gelesen, nicht der Katalog-Platzhalter
+
+
 def test_gallery_hosts_show_gallery_at_root(gclient):
     # Die Galerie-Subdomain (und ihre deutsche Alias-Schreibweise) darf nicht zum Editor weiterleiten.
     for host in ("gallery.miniworlds.opencoding.de", "gallerie.miniworlds.opencoding.de",
