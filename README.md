@@ -117,12 +117,12 @@ teacher cookies or tokens.
 
 ## Launch page and gallery subdomain
 
-`miniworlds.opencoding.de` serves a static launch page (editor, gallery, docs, teacher login) when
-`GET /` arrives with `Host: miniworlds.opencoding.de` (`LAUNCH_HOST`). On the gallery hosts
+`miniworlds.opencoding.de` serves a launch page with links to the editor, gallery, documentation
+(`DOCS_URL`), GitHub repository and teacher area. `GET /` on the backend host (`BASE_URL`)
+redirects to the launch host (`LAUNCH_HOST`). On the gallery hosts
 `GET /` shows the gallery directly (no redirect to the editor); the canonical host comes from
 `GALLERY_URL`, aliases are listed in `GALLERY_HOST_ALIASES` (default
-`gallerie.miniworlds.opencoding.de`). Only on the backend host `/` still redirects to `/play`
-(and from there to the editor). The canonical host serves the public gallery at `/gallery` plus
+`gallerie.miniworlds.opencoding.de`). The canonical host serves the public gallery at `/gallery` plus
 `GET /api/gallery` (search, category/source filters, sort, pagination; published entries only,
 `Cache-Control: public, max-age=60`). All hosts are routed to the same container via Traefik
 labels in `deploy/compose.yml` — add the DNS records (`miniworlds`, `gallery`, `gallerie` under
@@ -159,10 +159,9 @@ screenshots). The card text is `short_description` (editable, `PATCH`); if empty
 the description or README plus the detected keyboard/mouse controls.
 
 The catalog for one-click imports is `gallery.json` in the meta repository
-`asbl/miniworlds_gallery` (`GALLERY_CATALOG_URL`): `scripts/split_examples.py` splits
-`asbl/miniworlds_examples` with `git subtree split` into one repo per example
-(`asbl/miniworlds-ex-<kategorie>-<name>`), adds them as submodules to the meta repo and writes
-`gallery.json`. Teachers pick entries from the catalog (`GET /api/teacher/gallery-entries/catalog`,
+`asbl/miniworlds_gallery` (`GALLERY_CATALOG_URL`). The release workflow in
+`asbl/miniworlds_examples` mirrors the example directories to the corresponding GitHub
+repositories, updates the submodule pins and writes `gallery.json`. Teachers pick entries from the catalog (`GET /api/teacher/gallery-entries/catalog`,
 `POST …/from-catalog`) or paste any allowed repo URL. `scripts/backfill_gallery.py` creates hidden
 entries for pre-existing active snapshots. Teacher endpoints live under
 `/api/teacher/gallery-entries` and need the `shares` API-key scope; admins moderate under
@@ -172,6 +171,13 @@ and "Bearbeiten": the latter links to the standalone editor with `?zip=/api/publ
 so the example is imported as a local, editable project there. `GET /api/public/{slug}/zip` is
 public, CORS-enabled for the configured editor origins and rate limited per IP; link-only entries
 have no snapshot and therefore no play/edit buttons.
+
+Processing shares a single source repository. Each catalog entry selects one sketch with
+`repo_path` and is shown under both Processing and Objects First. A complete bulk import
+hides the previous collection entry owned by the importing teacher once its replacement
+sketches are published. To refresh existing examples from GitHub after an example release,
+use the existing Refresh action. Imported projects use `cover.png` when provided, and
+Processing sketches import the matching image from `covers/`.
 
 ## Datenbank und Sperren
 

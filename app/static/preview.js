@@ -3,10 +3,11 @@
   "use strict";
   const frame = document.getElementById("editor-preview"), status = document.getElementById("preview-status");
   const origin = new URL(frame.src).origin;
+  const player = frame.dataset.player === "true";
   let loading = false;
   async function payload() {
     const response = await fetch(frame.dataset.endpoint, {credentials:"same-origin", cache:"no-store", redirect:"error"});
-    if (!response.ok) throw new Error("Die Vorschau ist nicht verfügbar. Bitte erneut im Lehrerbereich anmelden.");
+    if (!response.ok) throw new Error(player ? "Das Beispiel ist nicht verfügbar." : "Die Vorschau ist nicht verfügbar. Bitte erneut im Lehrerbereich anmelden.");
     const data = await response.json(), snapshot = data.snapshot || data, save = snapshot.save || {};
     const files = Object.create(null);
     for (const [name, content] of Object.entries(save.files || {})) files[name] = {base64:content};
@@ -37,17 +38,18 @@
   }
   window.addEventListener("message", async event => {
     if (event.source !== frame.contentWindow || event.origin !== origin || event.data?.app !== "miniworlds-editor") return;
-    if (event.data.type === "loaded") { status.textContent = "Schreibgeschützte Vorschau · Änderungen am Original sind ausgeschlossen."; return; }
-    if (event.data.type === "error") { status.textContent = "Die Vorschau konnte nicht geladen werden."; return; }
+    if (event.data.type === "loaded") { if (player) status.hidden = true; else status.textContent = "Schreibgeschützte Vorschau · Änderungen am Original sind ausgeschlossen."; return; }
+    if (event.data.type === "error") { status.textContent = player ? "Das Beispiel konnte nicht geladen werden." : "Die Vorschau konnte nicht geladen werden."; return; }
     if (event.data.type !== "ready" || loading) return;
     loading = true;
-    if (event.data.apiVersion !== 1 || !event.data.capabilities?.includes("read-only-preview")) {
+    const capability = player ? "gallery-player" : "read-only-preview";
+    if (event.data.apiVersion !== 1 || !event.data.capabilities?.includes(capability)) {
       status.textContent = "Der Editor muss aktualisiert werden, bevor diese Vorschau geöffnet werden kann.";
       return;
     }
     try {
       const files = await payload();
-      frame.contentWindow.postMessage({app:"miniworlds-editor", type:"load", id:"preview", files, readOnly:true, mode:"miniworlds"}, origin);
+      frame.contentWindow.postMessage({app:"miniworlds-editor", type:"load", id:"preview", files, readOnly:true, ...(player ? { lang:"de" } : { mode:"miniworlds" })}, origin);
     } catch (error) { status.textContent = error.message; }
   });
   setTimeout(() => { if (!loading) status.textContent = "Der Editor antwortet nicht. Bitte die Einbettungsfreigabe und die kompatible Editor-Version prüfen."; }, 20000);

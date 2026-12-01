@@ -151,13 +151,20 @@ def detect_license(text: str) -> str:
 def read_example(checkout: Path, repo_path: str | None, settings: Settings) -> ExampleFiles:
     """Liest ein Beispiel-Verzeichnis und wandelt es in Editor-Dateien um."""
     root = checkout
+    selected = None
     if repo_path:
         rel = repo_path.strip().strip("/")
         if not rel or any(p in ("", ".", "..") for p in rel.split("/")):
             raise HTTPException(400, "repo_path ist ungültig")
         root = checkout / rel
-        if not root.is_dir() or not root.resolve().is_relative_to(checkout.resolve()):
+        if not root.resolve().is_relative_to(checkout.resolve()):
             raise HTTPException(404, "repo_path nicht im Repository gefunden")
+        if root.is_file() and root.suffix == ".py" and not root.is_symlink():
+            selected = root.name
+            root = root.parent
+        elif not root.is_dir():
+            raise HTTPException(404, "repo_path nicht im Repository gefunden")
+    selected_cover = f"covers/{Path(selected).stem}.png" if selected else None
     files: dict[str, bytes] = {}
     total = 0
     for dirpath, dirnames, filenames in os.walk(root):
@@ -167,6 +174,13 @@ def read_example(checkout: Path, repo_path: str | None, settings: Settings) -> E
                 continue
             full = Path(dirpath) / fn
             rel = full.relative_to(root).as_posix()
+            if selected:
+                if rel == selected_cover:
+                    rel = "cover.png"
+                elif rel == selected:
+                    rel = "main.py"
+                elif rel.startswith("covers/") or full.suffix in {".py", ".pyc"} or rel in {"cover.png", "project.toml", "README.md"}:
+                    continue
             if not valid_path(rel):
                 raise HTTPException(400, f"Ungültiger Dateipfad im Repository: {rel[:120]}")
             if full.is_symlink() or not full.resolve().is_relative_to(root.resolve()):
@@ -178,6 +192,8 @@ def read_example(checkout: Path, repo_path: str | None, settings: Settings) -> E
             if total > settings.gallery_max_total_bytes:
                 raise HTTPException(413, f"Beispiel zu groß (max {settings.gallery_max_total_bytes // 1048576} MiB)")
             files[rel] = data
+    if selected and "main.py" in files:
+        files["project.toml"] = b'[project]\nentry = "main.py"\n'
     if not files:
         raise HTTPException(404, "Keine Dateien im angegebenen Pfad")
     py_files = sorted(p for p in files if p.endswith(".py"))
@@ -340,9 +356,10 @@ def first_image_asset_id(snap: Snapshot) -> int | None:
         payload = json.loads(snap.payload)
     except ValueError:
         return None
-    for m in payload.get("media", []):
-        if str(m.get("mime", "")).startswith("image/"):
-            return m.get("asset_id")
+    images = [m for m in payload.get("media", []) if str(m.get("mime", "")).startswith("image/")]
+    cover = next((m for m in images if m.get("orig_name") == "cover.png"), None)
+    if cover or images:
+        return (cover or images[0]).get("asset_id")
     return None
 
 
@@ -382,13 +399,15 @@ def fetch_catalog(settings: Settings) -> list[dict]:
                 "name": name,
                 "category": str(item.get("category", ""))[:64],
                 "path": str(item.get("path", ""))[:255],
+                "repo_path": str(item.get("repo_path") or "")[:255],
+                "tags": ",".join(tag[:32] for tag in item.get("tags", []) if isinstance(tag, str))[:255],
                 "repo_url": repo_url,
                 "commit": commit,
                 "title": str(item.get("title", ""))[:200],
                 "description": str(item.get("description", ""))[:2000],
                 "license": str(item.get("license", ""))[:64],
             })
-        except (KeyError, TypeError, HTTPException):
+        except (KeyError, TypeError, ValueError, HTTPException):
             continue  # defekte Katalogeinträge werden einzeln übersprungen
     return out
 

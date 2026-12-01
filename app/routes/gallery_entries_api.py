@@ -6,7 +6,7 @@ import re
 import secrets
 import shutil
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
@@ -65,9 +65,13 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
     snap = db.get(Snapshot, e.snapshot_id) if e.snapshot_id else None
     live = bool(snap and snap.active)
     try:
-        files_count = len(json.loads(e.files_manifest or "{}"))
+        manifest = json.loads(e.files_manifest or "{}")
     except ValueError:
-        files_count = 0
+        manifest = {}
+    github_url = e.repo_url.removesuffix(".git") if e.repo_url and e.repo_url.startswith("https://") else None
+    if github_url and e.repo_path and e.commit_sha:
+        kind = "blob" if e.repo_path.endswith(".py") else "tree"
+        github_url += f"/{kind}/{e.commit_sha}/{quote(e.repo_path)}"
     d = {
         "id": e.id,
         "slug": e.slug,
@@ -81,14 +85,14 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         "repo_url": e.repo_url,
         "repo_path": e.repo_path,
         "commit_sha": e.commit_sha,
-        "github_url": e.repo_url.replace(".git", "") if e.repo_url and e.repo_url.startswith("https://") else None,
+        "github_url": github_url,
         "author_alias": e.author_alias,
         "license": e.license,
         "status": e.status,
         "featured": e.featured,
         "sort_order": e.sort_order,
         "has_snapshot": live,
-        "files_count": files_count,
+        "files_count": len(manifest),
         "page_url": f"/p/{e.slug}" if live else None,
         # Absolut auf dem Backend-Host: Der Editor erlaubt frame-ancestors nur für
         # BASE_URL — auf der Galerie-Subdomain würde das /player-Iframe blockiert.
@@ -110,6 +114,7 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         d["published_by"] = e.published_by
         d["short_description_manual"] = e.short_description
         d["has_cover"] = bool(e.cover)
+        d["has_repo_cover"] = bool(e.cover_asset_id and "cover.png" in manifest)
         d["screenshot_at"] = e.screenshot_at.isoformat() if e.screenshot_at else None
     return d
 
@@ -133,8 +138,14 @@ def public_gallery(
     if q:
         like = f"%{q.strip()[:100]}%"
         query = query.filter(GalleryEntry.title.contains(like) | GalleryEntry.description.contains(like) | GalleryEntry.short_description.contains(like))
-    if category:
-        query = query.filter_by(category=category.strip()[:64])
+    processing_objects = (GalleryEntry.category == "processing") & (
+        ("," + GalleryEntry.tags + ",").contains(",objects_first,")
+    )
+    category = category.strip()[:64]
+    if category == "objects_first":
+        query = query.filter((GalleryEntry.category == category) | processing_objects)
+    elif category:
+        query = query.filter_by(category=category)
     if source in ("snapshot", "github"):
         query = query.filter_by(source_type=source)
     total = query.count()
@@ -145,7 +156,9 @@ def public_gallery(
     else:
         query = query.order_by(GalleryEntry.created_at.desc())
     rows = query.limit(max(1, min(limit, MAX_LIMIT))).offset(max(0, offset)).all()
-    categories = [r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]]
+    categories = {r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]}
+    if db.query(GalleryEntry.id).filter_by(status="published").filter(processing_objects).first():
+        categories.add("objects_first")
     return {"entries": [_serialize(db, e, settings, public=True) for e in rows], "total": total, "categories": sorted(categories)}
 
 
@@ -237,7 +250,20 @@ class CreateIn(BaseModel):
     status: str = "published"
 
 
-def _create_github_entry(db: Session, settings: Settings, teacher: User, body: CreateIn, *, repo_url: str, repo_path: str | None, commit_sha: str | None, name_hint: str) -> GalleryEntry:
+@contextmanager
+def _checked_out_example(settings: Settings, url: str, commit: str):
+    directory = temp_clone_dir(settings)
+    try:
+        yield directory, clone_checkout(url, directory, commit, settings)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _create_github_entry(
+    db: Session, settings: Settings, teacher: User, body: CreateIn, *,
+    repo_url: str, repo_path: str | None, commit_sha: str | None, name_hint: str,
+    checkout: tuple[Path, str] | None = None,
+) -> GalleryEntry:
     if body.mode not in ("import", "link"):
         raise HTTPException(400, "mode: import oder link")
     if body.status not in ("published", "hidden"):
@@ -264,9 +290,7 @@ def _create_github_entry(db: Session, settings: Settings, teacher: User, body: C
         published_by=teacher.id,
     )
     if body.mode == "import":
-        clone_dir = temp_clone_dir(settings)
-        try:
-            actual = clone_checkout(url, clone_dir, commit, settings)
+        with (nullcontext(checkout) if checkout else _checked_out_example(settings, url, commit)) as (clone_dir, actual):
             ex = read_example(clone_dir, entry.repo_path, settings)
             if not body.license:
                 entry.license = ex.license[:64]
@@ -278,8 +302,6 @@ def _create_github_entry(db: Session, settings: Settings, teacher: User, body: C
             entry.snapshot_id = snap.id
             entry.import_project_id = p.id
             entry.cover_asset_id = first_image_asset_id(snap)
-        finally:
-            shutil.rmtree(clone_dir, ignore_errors=True)
     db.add(entry)
     db.flush()  # ID vor dem Audit-Log vergeben, damit target=gallery:<id> stimmt
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_imported" if body.mode == "import" else "gallery_linked",
@@ -318,27 +340,74 @@ def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Dep
         raise HTTPException(400, "mode: import oder link")
     examples = fetch_catalog(settings)
     created, skipped, failed = [], [], []
-    for item in examples[: max(1, min(body.limit, 500))]:
-        if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
-            failed.append({"name": item["name"], "error": "Import-Limit pro Stunde erreicht"})
-            break
-        slug = slugify(item["name"])
-        if slug and db.query(GalleryEntry).filter_by(slug=slug).first():
-            skipped.append(item["name"])
-            continue
-        try:
-            body_in = CreateIn(mode=body.mode, repo_url=item["repo_url"], commit_sha=item["commit"], slug=slug or None,
-                               title=item["title"] or None, description=item["description"] or None,
-                               category=item["category"] or None, license=item["license"] or None)
-            entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
-            db.commit()
-            created.append({"slug": entry.slug, "title": entry.title})
-        except HTTPException as exc:
-            db.rollback()
-            failed.append({"name": item["name"], "error": exc.detail})
+    with ExitStack() as stack:
+        checkouts: dict[tuple[str, str], tuple[Path, str] | HTTPException] = {}
+        for item in examples[: max(1, min(body.limit, 500))]:
+            slug = slugify(item["name"])
+            with _import_lock(settings):
+                if slug and db.query(GalleryEntry).filter_by(slug=slug).first():
+                    skipped.append(item["name"])
+                    continue
+                if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
+                    failed.append({"name": item["name"], "error": "Import-Limit pro Stunde erreicht"})
+                    break
+                try:
+                    checkout = None
+                    if body.mode == "import" and item["repo_path"]:
+                        key = (item["repo_url"], item["commit"])
+                        if key not in checkouts:
+                            try:
+                                checkouts[key] = stack.enter_context(_checked_out_example(settings, *key))
+                            except HTTPException as error:
+                                checkouts[key] = error
+                        checkout = checkouts[key]
+                        if isinstance(checkout, HTTPException):
+                            raise checkout
+                    body_in = CreateIn(
+                        mode=body.mode, repo_url=item["repo_url"], commit_sha=item["commit"],
+                        slug=slug or None, title=item["title"] or None, description=item["description"] or None,
+                        category=item["category"] or None, license=item["license"] or None, tags=item["tags"] or None,
+                    )
+                    entry = _create_github_entry(
+                        db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=item["repo_path"],
+                        commit_sha=item["commit"], name_hint=item["name"], checkout=checkout,
+                    )
+                    db.commit()
+                    created.append({"slug": entry.slug, "title": entry.title})
+                except HTTPException as exc:
+                    db.rollback()
+                    failed.append({"name": item["name"], "error": exc.detail})
+    if body.mode == "import":
+        _hide_replaced_processing_collection(db, teacher, examples)
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_bulk_imported",
               meta={"mode": body.mode, "created": len(created), "skipped": len(skipped), "failed": len(failed)})
+    db.commit()
     return {"created": created, "skipped": skipped, "failed": failed}
+
+
+def _hide_replaced_processing_collection(db: Session, teacher: User, examples: list[dict]) -> None:
+    sketches = [item for item in examples if item["category"] == "processing" and item["repo_path"]]
+    if not sketches:
+        return
+    repo_url = sketches[0]["repo_url"]
+    if any(item["repo_url"] != repo_url for item in sketches):
+        return
+    old_slug = slugify(repo_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
+    collection = db.query(GalleryEntry).filter_by(
+        published_by=teacher.id, slug=old_slug, repo_url=repo_url,
+        category="processing", repo_path=None, status="published",
+    ).first()
+    if not collection:
+        return
+    slugs = {slugify(item["name"]) for item in sketches}
+    published = db.query(GalleryEntry).join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
+        GalleryEntry.repo_url == repo_url, GalleryEntry.repo_path.is_not(None),
+        GalleryEntry.status == "published", GalleryEntry.slug.in_(slugs), Snapshot.active.is_(True),
+    ).count()
+    if published == len(slugs):
+        collection.status = "hidden"
+        collection.updated_at = utcnow()
+        log_audit(db, "teacher", f"user:{teacher.id}", "gallery_hidden", target=f"gallery:{collection.id}")
 
 
 @teacher_router.post("/from-catalog")
@@ -351,11 +420,9 @@ def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = 
     body_in = CreateIn(mode=body.mode, status=body.status, repo_url=item["repo_url"], commit_sha=item["commit"],
                        slug=slugify(item["name"]) or None, title=item["title"] or None,
                        description=item["description"] or None, category=item["category"] or None,
-                       license=item["license"] or None)
-    # repo_path bleibt leer: Das Einzel-Repo enthält das Beispiel an der Wurzel
-    # (item["path"] ist nur die Lage des Submoduls im Meta-Repository).
+                       license=item["license"] or None, tags=item["tags"] or None)
     with _import_lock(settings):
-        entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=None, commit_sha=item["commit"], name_hint=item["name"])
+        entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=item["repo_path"], commit_sha=item["commit"], name_hint=item["name"])
         # Der Commit gehört in den Import-Lock: sonst können zwei Imports mit
         # gleichem Slug beide Dateien schreiben, bevor der zweite scheitert.
         try:
