@@ -130,7 +130,7 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
         from .share_api import public_payload
         from urllib.parse import quote, urlsplit
         slug = params["public"]
-        public_payload(slug, db)  # 404, solange nicht öffentlich
+        public_project = public_payload(slug, db)  # 404, solange nicht öffentlich
         endpoint = f"/api/public/{quote(slug, safe='')}"
         # Kanonisch auf dem Backend-Host ausliefern: nur dort darf der Editor das
         # Vorschau-Iframe einbetten (frame-ancestors). Aufrufe über die
@@ -139,6 +139,17 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
         req_host = (request.headers.get("host") or "").split(":")[0].lower()
         if req_host in settings.gallery_hosts() and req_host != base_host:
             return RedirectResponse(settings.base_url.rstrip("/") + "/player?" + request.url.query, status_code=307)
+        gallery_url = settings.gallery_url.rstrip("/")
+        editor = settings.editor_url.rstrip("/") + "/?" + urlencode({"embed": "1", "player": "1"})
+        from ..models import GalleryEntry
+        entry = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
+        title = entry.title if entry else public_project.get("title") or slug
+        zip_url = f"{settings.base_url.rstrip('/')}/api/public/{quote(slug, safe='')}/zip"
+        edit_url = settings.editor_url.rstrip("/") + "/?" + urlencode({"zip": zip_url, "name": title})
+        return TEMPLATES.TemplateResponse(request, "gallery_player.html", {
+            "page": "gallery-player", "editor_url": editor, "endpoint": endpoint,
+            "title": title, "gallery_url": gallery_url, "edit_url": edit_url,
+        })
     if endpoint is None:
         return RedirectResponse(settings.editor_url, status_code=307)
     editor = settings.editor_url.rstrip("/") + "/?" + urlencode({"embed": "1"})

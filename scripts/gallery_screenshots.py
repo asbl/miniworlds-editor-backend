@@ -12,23 +12,27 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 
 BOOT_TIMEOUT_MS = 180_000  # Pyodide und miniworlds werden beim ersten Mal geladen
-# Anzahl verschiedener Farben, grob abgetastet; 1 = noch nichts bzw. nur eine leere Fläche.
-COLORS_JS = """c => {
-  const o = document.createElement('canvas'); o.width = o.height = 64;
-  const x = o.getContext('2d'); x.drawImage(c, 0, 0, 64, 64);
-  const d = x.getImageData(0, 0, 64, 64).data, seen = new Set();
-  for (let i = 0; i < d.length; i += 4) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
-  return seen.size;
+
+WAIT_FOR_PIXELS = """async canvas => {
+    const sample = document.createElement('canvas');
+    sample.width = sample.height = 32;
+    const context = sample.getContext('2d', { willReadFrequently: true });
+    const deadline = performance.now() + 3000;
+    do {
+        context.clearRect(0, 0, 32, 32);
+        context.drawImage(canvas, 0, 0, 32, 32);
+        const pixels = context.getImageData(0, 0, 32, 32).data;
+        if (pixels.some((value, index) => index % 4 !== 3 && value > 0)) return;
+        await new Promise(resolve => setTimeout(resolve, 100));
+    } while (performance.now() < deadline);
 }"""
-DRAW_TIMEOUT_S = 60
 
 
 def pending(entries: list[dict], force: bool, slug: str | None) -> list[dict]:
     return [e for e in entries
-            if e["player_url"] and not e["has_cover"] and (force or not e["screenshot_at"])
+            if e["player_url"] and not e["has_cover"] and not e.get("has_repo_cover") and (force or not e["screenshot_at"])
             and (not slug or e["slug"] == slug)]
 
 
@@ -37,25 +41,21 @@ def capture(browser, url: str, wait_ms: int) -> bytes:
     try:
         page = context.new_page()
         page.goto(url)
-        page.get_by_role("status").filter(has_text="Schreibgeschützte Vorschau").wait_for(timeout=BOOT_TIMEOUT_MS)
         frame = page.frame_locator("#editor-preview")
-        frame.locator(".world-status").filter(has_text="Ready").or_(
-            frame.locator(".world-status").filter(has_text="Bereit")).wait_for(timeout=BOOT_TIMEOUT_MS)
-        frame.locator(".toolbar .run").click()
-        world = frame.locator("canvas.world-canvas")
-        console = frame.locator(".console-lines")
-        # Die Zeichenfläche ist schon vor dem ersten Bild da (schwarz): auf Inhalt warten.
-        deadline = time.monotonic() + DRAW_TIMEOUT_S
-        while not (world.count() and world.evaluate(COLORS_JS) > 1):
-            if "Traceback" in " ".join(console.all_inner_texts()):
-                raise RuntimeError("Programm ist mit einem Fehler beendet worden")
-            if time.monotonic() > deadline:
-                raise RuntimeError("Welt bleibt leer (einfarbig)")
-            page.wait_for_timeout(500)
-        page.wait_for_timeout(wait_ms)
-        if "Traceback" in " ".join(console.all_inner_texts()):
-            raise RuntimeError("Programm ist mit einem Fehler beendet worden")
-        return world.screenshot()
+        player = frame.locator(".gallery-play")
+        player.wait_for(timeout=BOOT_TIMEOUT_MS)
+        frame.locator(
+            '.gallery-play[data-presented="true"], .gallery-play[data-phase="ready"] .line.stdout, .gallery-play[data-failed="true"]'
+        ).first.wait_for(state="attached", timeout=BOOT_TIMEOUT_MS)
+        world = player.get_attribute("data-presented") == "true"
+        target = player.locator(".world-canvas" if world else ".console-lines")
+        if world and player.get_attribute("data-failed") == "false":
+            target.evaluate(WAIT_FOR_PIXELS)
+        if player.get_attribute("data-failed") == "false":
+            page.wait_for_timeout(wait_ms)
+        if player.get_attribute("data-failed") == "true":
+            raise RuntimeError(player.locator(".line.stderr").last.text_content() or "Programmfehler")
+        return target.screenshot()
     finally:
         context.close()
 

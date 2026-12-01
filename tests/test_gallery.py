@@ -141,7 +141,8 @@ def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
     r = gclient.get("/player?public=mein-beispiel", headers={"host": "127.0.0.1:8199"}, follow_redirects=False)
     assert r.status_code == 200  # andere Hosts (lokal, Tests) werden nicht umgeleitet
     r = gclient.get("/player?public=mein-beispiel", headers={"host": "test"})
-    assert r.status_code == 200 and "editor-preview" in r.text
+    assert r.status_code == 200 and 'data-player="true"' in r.text
+    assert "player=1" in r.text and "Im Editor öffnen" in r.text
     # ungültiger Slug: 404 ohne Redirect
     assert gclient.get("/player?public=gibt-es-nicht", headers={"host": "gallery.miniworlds.opencoding.de"}, follow_redirects=False).status_code == 404
     mid = payload["media"][0]["asset_id"]
@@ -466,3 +467,53 @@ def test_screenshot_cover_priority_and_short_description(gclient, gteacher, tmp_
     _git(repo, "commit", "-aqm", "neu")
     assert gclient.post(base + "/refresh", headers=headers).status_code == 200
     assert gclient.get("/api/gallery/aepfel/cover").content == PNG
+
+
+def test_processing_sketches_import_separately_and_replace_collection(gclient, gteacher, tmp_path, gsettings, monkeypatch):
+    url = make_repo(tmp_path)
+    repo = tmp_path / "exrepo"
+    (repo / "01 World.py").write_text("print('first sketch')\n")
+    (repo / "02.py").write_text("print('second sketch')\n")
+    (repo / "03.py").write_text("print('third sketch')\n")
+    (repo / "covers").mkdir()
+    cover = PNG + b"cover"
+    (repo / "covers" / "01 World.png").write_bytes(cover)
+    (repo / "covers" / "02.png").write_bytes(PNG)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "sketches")
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    catalog = tmp_path / "gallery.json"
+    catalog.write_text(json.dumps({"examples": [
+        {"name": f"exrepo-{n:02}", "repo_url": url, "commit": sha, "category": "processing",
+         "repo_path": path, "tags": ["objects_first", "sketch"]}
+        for n, path in enumerate(("01 World.py", "02.py", "03.py"), 1)
+    ]}))
+    gsettings.gallery_catalog_url = catalog.as_uri()
+    headers = {"X-CSRF-Token": gteacher}
+    old = post_entry(gclient, gteacher, url, slug="exrepo", category="processing")
+    assert old.status_code == 200
+    bulk = "/api/teacher/gallery-entries/from-catalog-all"
+    response = gclient.post(bulk, json={"limit": 1}, headers=headers)
+    assert response.status_code == 200 and not response.json()["failed"]
+    assert gclient.get("/api/gallery/exrepo").status_code == 200
+    files = gclient.get("/api/public/exrepo-01").json()["save"]["files"]
+    assert set(files) == {"main.py", "project.toml", "LICENSE.md", "images/bild.png", "cover.png"}
+    assert gclient.get("/api/public/exrepo-01").json()["save"]["source"] == "print('first sketch')\n"
+    assert gclient.get("/api/gallery/exrepo-01/cover").content == cover
+    from app.routes import gallery_entries_api
+    original_clone = gallery_entries_api.clone_checkout
+    clone_calls = []
+
+    def clone(*args):
+        clone_calls.append(args[0])
+        return original_clone(*args)
+
+    monkeypatch.setattr(gallery_entries_api, "clone_checkout", clone)
+    response = gclient.post(bulk, json={}, headers=headers)
+    assert response.status_code == 200 and not response.json()["failed"]
+    assert clone_calls == [url]
+    assert gclient.get("/api/gallery/exrepo").status_code == 404
+    for category in ("processing", "objects_first"):
+        result = gclient.get("/api/gallery", params={"category": category}).json()
+        assert {entry["slug"] for entry in result["entries"]} == {"exrepo-01", "exrepo-02", "exrepo-03"}
+        assert {"processing", "objects_first"} <= set(result["categories"])

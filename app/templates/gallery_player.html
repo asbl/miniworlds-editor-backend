@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · miniworlds{% endblock %}
+{% block scripts %}<script src="/static/preview.js" defer></script>{% endblock %}
+{% block content %}
+<div class="gallery-player-header">
+  <div>
+    <a href="{{ gallery_url }}">← Galerie</a>
+    <h1>{{ title }}</h1>
+  </div>
+  {% if edit_url %}<a class="button secondary" href="{{ edit_url }}">Im Editor öffnen</a>{% endif %}
+</div>
+<p id="preview-status" role="status">Das Beispiel wird geladen …</p>
+<section id="preview-task"></section>
+<iframe id="editor-preview" title="{{ title }} im miniworlds-Player" data-endpoint="{{ endpoint }}" data-player="true"
+        src="{{ editor_url }}" allow="fullscreen; autoplay" referrerpolicy="no-referrer"></iframe>
+{% endblock %}

@@ -134,3 +134,24 @@ dialog::backdrop { background: rgba(20, 30, 45, .4); }
 .gallery-card-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: auto; padding-top: .5rem; }
 a.button { display: inline-block; padding: .35rem .7rem; border: 1px solid var(--border); border-radius: 4px; text-decoration: none; color: inherit; background: #fff; font-size: .9rem; }
 a.button.secondary { background: transparent; }
+
+body[data-page="gallery-player"] > header { display: none; }
+body[data-page="gallery-player"] > main { max-width: 76rem; padding: 1rem; }
+body[data-page="gallery-player"] #editor-preview {
+  display: block;
+  width: 100%;
+  height: max(360px, calc(100dvh - 7rem));
+  min-height: 0;
+  background: #111;
+  border-radius: .65rem;
+}
+.gallery-player-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-bottom: .85rem;
+}
+.gallery-player-header h1 { margin: .25rem 0 0; }
+.gallery-card .gallery-method { white-space: nowrap; }
