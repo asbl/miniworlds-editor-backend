@@ -9,10 +9,12 @@
   };
   let courses = [], projects = [], tasks = [], shares = [], myPublic = [], galleryEntries = [];
   let codeDefaultsLoaded = false;
-  const nameMap = new Map(), workspaceNames = new Map();
+  const nameMap = new Map(), pseudonymNames = new Map(), workspaceNames = new Map();
+  let localNameCount = 0;
   const fmtDate = value => value ? new Date(value).toLocaleString("de-DE") : "—";
   const courseName = id => courses.find(c => c.id === id)?.title || "Ohne Klasse";
-  const personName = p => nameMap.get(p.code) || workspaceNames.get(p.workspace_id) || "";
+  const personName = p => p.project_type === "teacher" ? "" :
+    pseudonymNames.get(p.pseudonym?.toLowerCase()) || nameMap.get(p.code) || workspaceNames.get(p.workspace_id) || "";
   async function api(path, options = {}) {
     const response = await fetch(path, {...options, headers:{"Content-Type":"application/json", "X-CSRF-Token":sessionStorage.getItem("csrf") || "", ...(options.headers || {})}});
     const body = await response.json().catch(() => ({}));
@@ -53,29 +55,38 @@
     const starter = $("starter-project"), selectedStarter = starter.value;
     starter.replaceChildren(new Option("Leeres Projekt", ""), ...projects.map(p => new Option(p.title + " #" + p.id, p.id)));
     if ([...starter.options].some(o => o.value === selectedStarter)) starter.value = selectedStarter;
+    updateCodeMode();
     const taskStarter = $("task-starter-project"), selectedTaskStarter = taskStarter.value;
     taskStarter.replaceChildren(new Option("Kein Bezug", ""), ...projects.map(p => new Option(p.title + " #" + p.id, p.id)));
     if ([...taskStarter.options].some(o => o.value === selectedTaskStarter)) taskStarter.value = selectedTaskStarter;
-    for (const p of projects) if (p.code && nameMap.has(p.code)) workspaceNames.set(p.workspace_id, nameMap.get(p.code));
+    for (const p of projects) {
+      if (p.project_type === "student" && p.workspace_id && nameMap.has(p.code)) workspaceNames.set(p.workspace_id, nameMap.get(p.code));
+    }
     populateCourses(); renderProjects(); renderTasks(); renderShares(); renderGallery();
   }
   function renderProjects() {
     const filter = $("project-filter-course").value, state = $("project-filter-state").value, query = $("project-search").value.trim().toLowerCase();
-    const rows = projects.filter(p => (!filter || p.course_id === Number(filter)) && (!state || p.read_only === (state === "readonly")) && (!query || [p.id,p.title,personName(p)].join(" ").toLowerCase().includes(query)));
+    const type = $("project-filter-type").value;
+    const rows = projects.filter(p =>
+      (!type || p.project_type === type) &&
+      (!filter || p.course_id === Number(filter)) &&
+      (!state || p.read_only === (state === "readonly")) &&
+      (!query || [p.id, p.title, p.pseudonym, personName(p)].join(" ").toLowerCase().includes(query))
+    );
     const tbody = $("projects-table").querySelector("tbody"); tbody.replaceChildren();
     $("select-all-projects").checked = false;
     for (const p of rows) {
       const row = document.createElement("tr");
-      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td>${esc(p.title)} <small>#${p.id}</small></td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td>${esc(courseName(p.course_id))}</td><td>${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB</td><td>${p.read_only ? "Nur lesen" : "Bearbeitbar"}</td><td>${esc(fmtDate(p.last_save_at))}</td><td class="project-actions"></td>`;
+      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td>${esc(p.title)} <small>#${p.id}</small></td><td>${p.project_type === "teacher" ? "Lehrer-Beispiel" : "Schüler-Beispiel"}</td><td>${esc(p.pseudonym || "—")}</td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td>${esc(courseName(p.course_id))}</td><td>${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB</td><td>${p.read_only ? "Nur lesen" : "Bearbeitbar"}</td><td>${esc(fmtDate(p.last_save_at))}</td><td class="project-actions"></td>`;
       row.querySelector(".code-cell").append(button("Code anzeigen", async () => {
         const data = await api(`/api/teacher/projects/${p.id}/code`); p.code = data.code;
         row.querySelector(".code-cell").textContent = data.code;
-        if (nameMap.has(data.code)) workspaceNames.set(p.workspace_id, nameMap.get(data.code));
+        if (p.project_type === "student" && p.workspace_id && nameMap.has(data.code)) workspaceNames.set(p.workspace_id, nameMap.get(data.code));
         row.querySelector(".local-name").textContent = personName(p);
       }));
       const actions = document.createElement("div"); actions.className="action-items";
       const menu=document.createElement("details"); menu.className="action-menu"; menu.innerHTML="<summary>Verwalten</summary>"; menu.append(actions);
-      row.querySelector(".local-name").hidden = !nameMap.size;
+      row.querySelector(".local-name").hidden = !localNameCount;
       actions.append(button("Zugang einstellen", async () => editAccess(p)));
       if (p.password_protected) actions.append(button("Passwort zurücksetzen", async () => {
         if (!confirm("Schülerpasswort entfernen? Bestehende Sitzungen werden abgemeldet. Der Projektcode bleibt erhalten.")) return;
@@ -88,6 +99,14 @@
       actions.append(button("Umbenennen", async () => {
         const title = prompt("Projekttitel (keine Personennamen):", p.title); if (!title?.trim()) return;
         await write(`/api/teacher/projects/${p.id}`, "PATCH", {title:title.trim()}); await refresh();
+      }), button(p.project_type === "teacher" ? "Als Schüler-Beispiel führen" : "Als Lehrer-Beispiel führen", async () => {
+        const project_type = p.project_type === "teacher" ? "student" : "teacher";
+        const change = {project_type};
+        if (project_type === "teacher" && p.course_id) {
+          if (!confirm("Projekt als Lehrer-Beispiel führen und aus der Klasse entfernen?")) return;
+          change.course_id = null;
+        }
+        await write(`/api/teacher/projects/${p.id}`, "PATCH", change); await refresh();
       }), button("Speicher ändern", async () => {
         const value = prompt("Speicherplatz in MB:", String(p.quota_bytes/1048576)); if (value === null) return;
         const amount = Number(value); if (!Number.isFinite(amount) || amount <= 0) throw new Error("Bitte eine positive Zahl eingeben.");
@@ -106,8 +125,8 @@
       row.querySelector(".project-actions").append(menu);
       tbody.append(row);
     }
-    document.querySelector("[data-local-names]").hidden=!nameMap.size;
-    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${nameMap.size ? 9 : 8}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
+    document.querySelector("[data-local-names]").hidden = !localNameCount;
+    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${localNameCount ? 11 : 10}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
     updateSelection();
   }
   function updateSelection() {
@@ -183,10 +202,10 @@
   }
   async function renderTemplateCodes() {
     const {codes}=await api("/api/teacher/template-codes"), box=$("template-codes");box.replaceChildren();
-    if (!codes.length) box.textContent="Keine Vorlagencodes.";
+    if (!codes.length) box.textContent="Keine Kopiercodes oder Moodle-Links.";
     for(const code of codes) {
       const line=document.createElement("p");
-      line.textContent=`${code.code} · Projekt #${code.project_id} · ${code.used_at ? "Eingelöst" : code.expires_at && new Date(code.expires_at)<new Date() ? "Abgelaufen" : "Verfügbar"}${code.expires_at ? " · gültig bis "+fmtDate(code.expires_at) : ""} `;
+      line.textContent=`${code.code} · ${code.reusable ? "Moodle-Link" : code.pseudonym || "Kopiercode"} · Startprojekt #${code.project_id} · ${code.used_at ? "Eingelöst" : code.expires_at && new Date(code.expires_at)<new Date() ? "Abgelaufen" : "Verfügbar"}${code.expires_at ? " · gültig bis "+fmtDate(code.expires_at) : ""} `;
       line.append(button("Entfernen",async()=>{await api(`/api/teacher/template-codes/${code.id}`,{method:"DELETE"});await renderTemplateCodes();}));box.append(line);
     }
   }
@@ -255,7 +274,7 @@
       table.innerHTML = "<thead><tr><th>Projekt / Code</th><th class=local-name>Name</th><th>Status</th><th>Erledigt</th><th>Abgabe</th><th>Aktion</th></tr></thead><tbody></tbody>";
       for (const s of submissions.filter(s => !filter.value || (filter.value === "missing" ? s.status !== "submitted" : filter.value === "done" ? s.done : s.status === "submitted" && !s.done))) {
         const row = document.createElement("tr");
-        row.innerHTML = `<td>${esc(s.project_title)} #${s.project_id}<br><code>${esc(s.code)}</code></td><td class="local-name">${esc(nameMap.get(s.code) || "")}</td><td>${s.status === "submitted" ? "Abgegeben am " + esc(fmtDate(s.submitted_at)) : s.submitted_at ? "Wieder geöffnet" : "Noch nicht abgegeben"}</td><td class="done-cell"></td><td class="answers-cell"></td><td class="action-cell"></td>`;
+        row.innerHTML = `<td>${esc(s.project_title)} #${s.project_id}<br>${esc(s.pseudonym)} <code>${esc(s.code)}</code></td><td class="local-name">${esc(personName(s))}</td><td>${s.status === "submitted" ? "Abgegeben am " + esc(fmtDate(s.submitted_at)) : s.submitted_at ? "Wieder geöffnet" : "Noch nicht abgegeben"}</td><td class="done-cell"></td><td class="answers-cell"></td><td class="action-cell"></td>`;
         const done = document.createElement("input"); done.type="checkbox";done.checked=s.done;done.setAttribute("aria-label","Abgabe als erledigt markieren");
         done.addEventListener("change",guarded(async()=>{await write(`/api/teacher/submissions/${s.submission_id}`,"PATCH",{done:done.checked});s.done=done.checked;})); row.querySelector(".done-cell").append(done);
         const detail = document.createElement("details"); detail.innerHTML="<summary>Versionen</summary>";
@@ -283,8 +302,12 @@
         table.querySelector("tbody").append(row);
       }
     }
-    filter.addEventListener("change",()=>{draw();table.querySelectorAll(".local-name").forEach(c=>c.hidden=!nameMap.size);});draw();
-    table.querySelectorAll(".local-name").forEach(c=>c.hidden=!nameMap.size);
+    const render = () => {
+      draw();
+      table.querySelectorAll(".local-name").forEach(c => c.hidden = !localNameCount);
+    };
+    filter.addEventListener("change", render);
+    render();
   }
   function renderShares() {
     $("share-list").replaceChildren();
@@ -441,8 +464,30 @@
   $("course-create-form").addEventListener("submit",guarded(async e=>{await write("/api/teacher/courses","POST",{title:e.target.elements.namedItem("title").value,school_year:e.target.school_year.value});e.target.reset();await refresh();}));
   $("project-create-form").addEventListener("submit",guarded(async e=>{
     const f=e.target;
-    const result=await write("/api/teacher/projects","POST",{count:Number(f.count.value),course_id:Number(f.course_id.value)||null,template_project_id:Number(f.template_project_id.value)||null,access_mode:f.access_mode.value,code_readonly_days:Number(f.code_readonly_days.value),writable_until:f.writable_until.value ? new Date(f.writable_until.value).toISOString() : null,code_expires_at:f.code_expires_at.value ? new Date(f.code_expires_at.value).toISOString() : null});
-    $("new-codes").textContent=result.projects.map(p=>p.code).join("\n");$("new-codes").classList.remove("hidden");await refresh();await renderTemplateCodes();
+    const mode = f.access_mode.value, type = f.project_type.value;
+    const result = await write("/api/teacher/projects", "POST", {
+      count: mode === "moodle_link" ? 1 : Number(f.count.value),
+      course_id: f.course_id.disabled ? null : Number(f.course_id.value) || null,
+      template_project_id: Number(f.template_project_id.value) || null,
+      title: f.elements.namedItem("title").disabled ? null : f.elements.namedItem("title").value.trim() || null,
+      project_type: type,
+      access_mode: mode,
+      code_readonly_days: f.code_readonly_days.value ? Number(f.code_readonly_days.value) : null,
+      writable_until: f.writable_until.value ? new Date(f.writable_until.value).toISOString() : null,
+      code_expires_at: f.code_expires_at.value ? new Date(f.code_expires_at.value).toISOString() : null,
+    });
+    $("new-codes").textContent = result.projects.map(p => p.pseudonym ? p.pseudonym + " · " + p.code : p.code).join("\n");
+    $("new-codes").classList.remove("hidden");
+    const downloads = $("new-code-downloads");
+    downloads.hidden = type !== "student" || mode === "moodle_link";
+    if (!downloads.hidden) {
+      const params = new URLSearchParams({access_mode: mode});
+      for (const p of result.projects) params.append("id", p.id);
+      $("download-name-mapping").href = "/api/teacher/code-downloads.xlsx?" + params;
+      $("download-code-cards").href = "/api/teacher/code-downloads.docx?" + params;
+    }
+    await refresh();
+    await renderTemplateCodes();
   }));
   const taskItemPlaceholder = kind => kind === "checkbox" ? "z. B. Spieler bewegt sich mit den Pfeiltasten" : "z. B. Tipp: Schau dir on_key_down im Beispiel an";
   function newTaskItemRow(kind = "text") {
@@ -472,19 +517,39 @@
     f.reset(); resetNewTaskItems(); await refresh();
     status(`Aufgabe „${title}“ angelegt.`);
   }));
-  for (const id of ["project-filter-course","project-filter-state"]) $(id).addEventListener("change",renderProjects);
+  for (const id of ["project-filter-course","project-filter-state","project-filter-type"]) $(id).addEventListener("change",renderProjects);
   $("project-search").addEventListener("input",renderProjects);$("task-filter-course").addEventListener("change",renderTasks);
   $("refresh-projects").addEventListener("click",guarded(refresh));
   $("select-all-projects").addEventListener("change",e=>{document.querySelectorAll(".project-select").forEach(c=>c.checked=e.target.checked);updateSelection();});
   $("projects-table").addEventListener("change",updateSelection);
-  const updateCodeMode=()=>{
-    const mode=$("project-create-form").access_mode.value, template=mode!=="project";
-    document.querySelectorAll(".project-access-field").forEach(label=>label.hidden=template);
-    $("code-expiry-hint").textContent = mode==="moodle_link"
-      ? "Bleibt gültig und liegt im Moodle-Kurs: je Kind entsteht beim Start eine eigene Kopie."
-      : template ? "Einmal gültig; die Kopie erhält einen eigenen Code." : "Das frühere Ablaufdatum gilt. Ohne Datum bleibt die relative Frist bestehen.";
+  const updateCodeMode = () => {
+    const form = $("project-create-form"), teacher = form.project_type.value === "teacher";
+    const title = form.elements.namedItem("title");
+    if (teacher) form.access_mode.value = "project";
+    form.access_mode.disabled = teacher;
+    const mode = form.access_mode.value, template = mode !== "project";
+    form.count.disabled = mode === "moodle_link";
+    form.count.closest("label").hidden = form.count.disabled;
+    form.course_id.disabled = teacher || template;
+    form.course_id.closest("label").hidden = form.course_id.disabled;
+    title.disabled = template;
+    title.closest("label").hidden = template;
+    form.template_project_id.required = template;
+    form.template_project_id.options[0].text = template ? "Bitte auswählen" : "Leeres Projekt";
+    document.querySelectorAll(".project-access-field").forEach(label => label.hidden = template);
+    const descriptions = {
+      project: teacher
+        ? "Der Projektcode öffnet das Lehrer-Beispiel. Du kannst es später für die Galerie freigeben."
+        : "Jeder Code öffnet direkt ein eigenes Schülerprojekt. Die Projekte werden jetzt angelegt.",
+      template_once: "Jeder Kopiercode erstellt beim ersten Einlösen ein eigenes Projekt mit persönlichem Projektcode. Die Kopie übernimmt die Klasse des Startprojekts.",
+      moodle_link: "Der gemeinsame Link wird in Moodle eingerichtet. Jede Person erhält beim ersten Start eine eigene Kopie in der Klasse des Startprojekts.",
+    };
+    $("access-mode-hint").textContent = descriptions[mode];
+    $("code-expiry-hint").textContent = template ? "Das Datum begrenzt die Einlösung des Kopiercodes oder Moodle-Links."
+      : "Bearbeitbar bis bestimmt den Beginn des Schreibschutzes. Für den Code gilt das frühere der beiden Ablaufdaten, sofern beide gesetzt sind.";
   };
-  $("project-create-form").access_mode.addEventListener("change",updateCodeMode);updateCodeMode();
+  for (const field of ["project_type", "access_mode"]) $("project-create-form").elements.namedItem(field).addEventListener("change", updateCodeMode);
+  updateCodeMode();
   $("bulk-lock").addEventListener("click",guarded(()=>bulk({read_only:true})));$("bulk-unlock").addEventListener("click",guarded(()=>bulk({read_only:false})));
   $("bulk-move").addEventListener("click",guarded(()=>bulk({course_id:Number($("bulk-course").value)||null})));
   $("gallery-search").addEventListener("click",guarded(loadGallery));
@@ -492,10 +557,23 @@
   $("namejoin-file").addEventListener("change",guarded(async event=>{
     const file=event.target.files[0];if(!file)return;const workbook=XLSX.read(await file.arrayBuffer(),{type:"array"});
     const rows=XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]],{header:1});
-    const header=(rows.shift()||[]).map(s=>String(s).trim().toLowerCase()),codeIndex=header.indexOf("code"),nameIndex=header.indexOf("name");
-    if(codeIndex<0||nameIndex<0)throw new Error("Die Datei benötigt die Spalten Code und Name.");
-    nameMap.clear();workspaceNames.clear();for(const row of rows){const code=String(row[codeIndex]||"").trim().toUpperCase(),name=String(row[nameIndex]||"").trim();if(code&&name)nameMap.set(code,name);}
-    $("namejoin-status").textContent=nameMap.size+" Zuordnungen lokal geladen.";await refresh();
+    const header = (rows.shift() || []).map(s => String(s).trim().toLowerCase());
+    const codeIndex = header.indexOf("code"), pseudonymIndex = header.indexOf("pseudonym");
+    const nameIndex = header.includes("echter nutzer") ? header.indexOf("echter nutzer") : header.indexOf("name");
+    if ((codeIndex < 0 && pseudonymIndex < 0) || nameIndex < 0) throw new Error("Die Datei benötigt „Code“ oder „Pseudonym“ sowie „Echter Nutzer“ (in älteren Dateien „Name“).");
+    nameMap.clear(); pseudonymNames.clear(); workspaceNames.clear();
+    localNameCount = 0;
+    for (const row of rows) {
+      const name = String(row[nameIndex] ?? "").trim();
+      const pseudonym = String(row[pseudonymIndex] ?? "").trim().toLowerCase();
+      const code = String(row[codeIndex] ?? "").trim().toUpperCase();
+      if (!name || (!pseudonym && !code)) continue;
+      if (pseudonym) pseudonymNames.set(pseudonym, name);
+      else nameMap.set(code, name);
+      localNameCount++;
+    }
+    $("namejoin-status").textContent = localNameCount + " Zuordnungen lokal geladen.";
+    await refresh();
   }));
   $("gallery-refresh").addEventListener("click", guarded(refresh));
   $("gallery-backfill").addEventListener("click", guarded(async () => {

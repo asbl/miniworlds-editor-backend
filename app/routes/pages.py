@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,9 +20,6 @@ TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templa
 
 @router.get("/", include_in_schema=False)
 def index(request: Request, settings: Settings = Depends(get_settings)):
-    # Auf dem Launch-Host (miniworlds.opencoding.de) die Launch-Page zeigen,
-    # auf den Galerie-Hosts die Galerie — nicht die Weiterleitung zum Editor.
-    # Nur der Backend-Host behält / als Weiterleitung zum Editor.
     host = (request.headers.get("host") or "").split(":")[0].lower()
     if host and host == settings.launch_host.lower():
         return TEMPLATES.TemplateResponse(request, "launch.html", {
@@ -33,6 +31,8 @@ def index(request: Request, settings: Settings = Depends(get_settings)):
         })
     if host and host in settings.gallery_hosts():
         return TEMPLATES.TemplateResponse(request, "gallery.html", {"page": "gallery"})
+    if settings.launch_host and host == urlsplit(settings.base_url).hostname:
+        return RedirectResponse(f"https://{settings.launch_host}/")
     return RedirectResponse("/play")
 
 
@@ -102,6 +102,11 @@ def play_page(settings: Settings = Depends(get_settings)):
     return RedirectResponse(settings.editor_url.rstrip("/") + "/?project-code=1", status_code=307)
 
 
+@router.get("/play/card", response_class=HTMLResponse, include_in_schema=False)
+def play_card(request: Request):
+    return TEMPLATES.TemplateResponse(request, "code_card.html", {"page": "play"})
+
+
 @router.get("/recover", response_class=HTMLResponse, include_in_schema=False)
 def recover_drafts(request: Request, settings: Settings = Depends(get_settings)):
     return TEMPLATES.TemplateResponse(request, "recover.html", {"page": "recovery", "editor_url": settings.editor_url})
@@ -128,7 +133,7 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
         endpoint = f"/api/teacher/submissions/{sid}/versions/{version}"
     elif params.get("public"):
         from .share_api import public_payload
-        from urllib.parse import quote, urlsplit
+        from urllib.parse import quote
         slug = params["public"]
         public_project = public_payload(slug, db)  # 404, solange nicht öffentlich
         endpoint = f"/api/public/{quote(slug, safe='')}"

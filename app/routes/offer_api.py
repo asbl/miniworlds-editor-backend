@@ -73,7 +73,8 @@ def create_offer(
     if body.publish_task and body.task is None:
         raise HTTPException(422, "publish_task ohne Aufgabe")
 
-    p, code = new_project(db, settings, teacher.id, body.course_id, title=title)
+    p, code = new_project(db, settings, teacher.id, body.course_id, title=title,
+                          project_type="teacher" if body.course_id is None else "student")
     pid = p.id
     snap_id = None
     try:

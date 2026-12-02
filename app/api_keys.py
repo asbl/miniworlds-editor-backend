@@ -34,7 +34,10 @@ SCOPES = {
 
 # Nur mit angemeldeter Lehrkraft: Schlüsselverwaltung, Massenausgaben und der interaktive
 # Editor-Angebotsfluss (Popup /teacher/offer braucht die Cookie-Session samt CSRF).
-SESSION_ONLY = frozenset({"api-keys", "export", "projects.xlsx", "projects.csv", "offers", "share-declaration"})
+SESSION_ONLY = frozenset({
+    "api-keys", "export", "projects.xlsx", "projects.csv", "code-downloads.xlsx", "code-downloads.docx",
+    "offers", "share-declaration",
+})
 _READ = frozenset({"GET", "HEAD", "OPTIONS"})
 
 

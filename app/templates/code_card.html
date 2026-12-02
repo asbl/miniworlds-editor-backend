@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Projekt öffnen · miniworlds{% endblock %}
+{% block content %}
+<h2>Projekt öffnen</h2>
+<div id="card-details" hidden>
+  <label>Zugangscode <input id="card-code" readonly></label>
+  <button type="button" class="secondary" id="copy-card-code">Code kopieren</button>
+  <span id="copy-card-status" role="status"></span>
+</div>
+<p>Öffne den Editor und gib dort den Zugangscode ein.</p>
+<p><a href="/play">Zum Editor</a></p>
+{% endblock %}
+{% block scripts %}<script src="/static/code_card.js" defer></script>{% endblock %}

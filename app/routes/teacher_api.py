@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from ..archives import project_snapshot, project_zip, unpack_snapshot
-from ..projects import assign_templates, copy_project_content, new_project, owned_course, set_read_only
+from ..code_exports import code_cards_docx, codes_xlsx
+from ..projects import assign_templates, copy_project_content, new_project, new_workspace, owned_course, set_read_only
+from ..pseudonyms import available_pseudonym
 from ..task_data import checkbox_answers
 from ..audit import log_audit
 from ..config import Settings
@@ -18,6 +21,7 @@ from ..models import (
     Course,
     MediaAsset,
     Project,
+    ProjectType,
     Save,
     ShareRequest,
     Submission,
@@ -89,6 +93,8 @@ class ProjectCreateIn(BaseModel):
     count: int = Field(default=1, ge=1, le=200)
     course_id: int | None = None
     template_project_id: int | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    project_type: ProjectType = "student"
     access_mode: str = Field(default="project", pattern="^(project|template_once|moodle_link)$")
     code_readonly_days: int | None = Field(default=365, ge=1, le=36500)
     code_expires_at: datetime | None = None
@@ -106,6 +112,11 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
     """Erzeugt Projekt-Codes. Klartext-Codes werden nur einmalig zurückgegeben (später: GET /projects/{id}/code)."""
     count = body.count
     owned_course(db, teacher.id, body.course_id)
+    title = body.title.strip() if body.title is not None else None
+    if title == "":
+        raise HTTPException(422, "Bitte einen Projekttitel eingeben.")
+    if body.project_type == "teacher" and (body.course_id is not None or body.access_mode != "project"):
+        raise HTTPException(422, "Lehrer-Beispiele werden ohne Klasse mit direktem Projektzugang angelegt.")
     if body.access_mode in ("template_once", "moodle_link"):
         if body.template_project_id is None:
             raise HTTPException(422, "Bitte ein Startprojekt auswählen.")
@@ -117,10 +128,13 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
         out = []
         for _ in range(count):
             code = gen_code(16)
-            row = TemplateCode(project_id=source.id, code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key), expires_at=utc_date(body.code_expires_at), reusable=reusable)
+            workspace = None if reusable else new_workspace(db, teacher.id, student=True)
+            row = TemplateCode(project_id=source.id, workspace_id=workspace.id if workspace else None,
+                               code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key),
+                               expires_at=utc_date(body.code_expires_at), reusable=reusable)
             db.add(row)
             db.flush()
-            out.append({"id": row.id, "code": code})
+            out.append({"id": row.id, "code": code, "pseudonym": workspace.pseudonym if workspace else None})
         db.commit()
         return {"projects": out, "access_mode": body.access_mode}
     snapshot, template_tasks = None, []
@@ -147,7 +161,8 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
     try:
         for _ in range(count):
             p, code = new_project(db, settings, teacher.id, body.course_id,
-                                  title=source.title if snapshot else "Mein Projekt")
+                                  title=title or (source.title if snapshot else "Mein Projekt"),
+                                  project_type=body.project_type)
             created_ids.append(p.id)
             p.code_readonly_days = body.code_readonly_days if "code_readonly_days" in body.model_fields_set else settings.code_readonly_days
             p.code_expires_at = utc_date(body.code_expires_at)
@@ -160,7 +175,7 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
                         db.add(assignment)
                         db.flush()
                         db.add(Submission(assignment_id=assignment.id, project_id=p.id))
-            out.append({"id": p.id, "code": code})
+            out.append({"id": p.id, "code": code, "pseudonym": db.get(Workspace, p.workspace_id).pseudonym})
         log_audit(db, "teacher", f"user:{teacher.id}", "projects_created", target=str(count))
         db.commit()
     except Exception:
@@ -173,11 +188,13 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
 
 
 @router.get("/projects")
-def list_projects(course_id: int | None = None, with_code: bool = False, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+def list_projects(course_id: int | None = None, with_code: bool = False, project_type: ProjectType | None = None, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     query = db.query(Project).filter_by(teacher_id=teacher.id)
     if course_id is not None:
         owned_course(db, teacher.id, course_id)
         query = query.filter_by(course_id=course_id)
+    if project_type is not None:
+        query = query.filter_by(project_type=project_type)
     rows = query.order_by(Project.id).all()
     stats = project_stats(db, rows)
     return {"projects": [serialize_project(db, p, settings, with_code, stats=stats) for p in rows], "storage_policy": storage_policy(settings),
@@ -237,6 +254,8 @@ def bulk_projects(body: ProjectBulkIn, teacher: User = Depends(require_teacher),
     rows = [_owned_project(db, teacher, pid) for pid in set(body.project_ids)]
     if "course_id" in body.model_fields_set:
         owned_course(db, teacher.id, body.course_id)
+        if body.course_id is not None and any(p.project_type == "teacher" for p in rows):
+            raise HTTPException(422, "Lehrer-Beispiele bleiben ohne Klasse.")
     for p in rows:
         p.revision += 1
         if body.read_only is not None:
@@ -267,7 +286,9 @@ def project_detail(pid: int, teacher: User = Depends(require_teacher), db: Sessi
 @router.get("/projects/{pid}/code")
 def project_code(pid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     p = _owned_project(db, teacher, pid)
-    return {"id": p.id, "code": decrypt_code(p.code_enc, settings.secret_key)}
+    workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
+    return {"id": p.id, "code": decrypt_code(p.code_enc, settings.secret_key),
+            "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
 
 
 @router.get("/projects/{pid}/snapshot")
@@ -285,6 +306,7 @@ def download_project(pid: int, teacher: User = Depends(require_teacher), db: Ses
 class ProjectPatchIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=120)
     course_id: int | None = None
+    project_type: ProjectType | None = None
     quota_bytes: int | None = None
     read_only: bool | None = None
     writable_until: datetime | None = None
@@ -296,9 +318,23 @@ class ProjectPatchIn(BaseModel):
 def patch_project(pid: int, body: ProjectPatchIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     p = _owned_project(db, teacher, pid)
     changes: dict = {}
+    project_type = body.project_type or p.project_type
+    course_id = body.course_id if "course_id" in body.model_fields_set else p.course_id
+    if project_type == "teacher" and course_id is not None:
+        raise HTTPException(422, "Lehrer-Beispiele bleiben ohne Klasse.")
+    if project_type != p.project_type:
+        p.project_type = project_type
+        changes["project_type"] = project_type
+        if project_type == "student":
+            workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
+            if workspace is None:
+                p.workspace_id = new_workspace(db, teacher.id, student=True).id
+            elif workspace.pseudonym is None:
+                db.flush()
+                workspace.pseudonym = available_pseudonym(db)
     if "course_id" in body.model_fields_set:
-        owned_course(db, teacher.id, body.course_id)
-        p.course_id = body.course_id
+        owned_course(db, teacher.id, course_id)
+        p.course_id = course_id
         p.revision += 1
         assign_templates(db, p)
         changes["course_id"] = p.course_id
@@ -329,8 +365,12 @@ def patch_project(pid: int, body: ProjectPatchIn, teacher: User = Depends(requir
 
 @router.get("/template-codes")
 def template_codes(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
-    rows = db.query(TemplateCode).join(Project).filter(Project.teacher_id == teacher.id).order_by(TemplateCode.id.desc()).all()
-    return {"codes": [{"id": r.id, "project_id": r.project_id, "code": decrypt_code(r.code_enc, settings.secret_key), "used_at": aware(r.used_at), "expires_at": aware(r.expires_at)} for r in rows]}
+    rows = db.query(TemplateCode, Workspace.pseudonym).join(Project, Project.id == TemplateCode.project_id).outerjoin(
+        Workspace, TemplateCode.workspace_id == Workspace.id
+    ).filter(Project.teacher_id == teacher.id).order_by(TemplateCode.id.desc()).all()
+    return {"codes": [{"id": r.id, "project_id": r.project_id, "code": decrypt_code(r.code_enc, settings.secret_key),
+                       "used_at": aware(r.used_at), "expires_at": aware(r.expires_at), "reusable": r.reusable,
+                       "pseudonym": pseudonym} for r, pseudonym in rows]}
 
 
 @router.delete("/template-codes/{cid}")
@@ -371,7 +411,9 @@ def regenerate_code(pid: int, teacher: User = Depends(require_teacher), db: Sess
             code = new_code
     log_audit(db, "teacher", f"user:{teacher.id}", "code_regenerated", target=f"project:{pid}")
     db.commit()
-    return {"id": p.id, "code": code}
+    workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
+    return {"id": p.id, "code": code,
+            "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
 
 
 @router.delete("/projects/{pid}")
@@ -387,7 +429,7 @@ def delete_project(pid: int, teacher: User = Depends(require_teacher), db: Sessi
 def fork_project(pid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """„Sofort starten“: erzeugt eine Kopie des Schüler-Projekts (Save + Medien). Original bleibt unangetastet."""
     src = _owned_project(db, teacher, pid)
-    p, code = new_project(db, settings, teacher.id, title=f"Kopie von {src.title}"[:120])
+    p, code = new_project(db, settings, teacher.id, title=f"Kopie von {src.title}"[:120], project_type="teacher")
     old_save = db.get(Save, src.id)
     if old_save:
         db.add(Save(project_id=p.id, payload=old_save.payload, size_bytes=old_save.size_bytes))
@@ -422,9 +464,43 @@ def fork_project(pid: int, teacher: User = Depends(require_teacher), db: Session
 
 # ---------- Excel/CSV-Export (nur Codes — Namen bleiben lokal beim Lehrer) ----------
 
+def selected_student_codes(
+    id: Annotated[list[int], Query(min_length=1, max_length=200)],
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    access_mode: Literal["project", "template_once"] = "project",
+):
+    ids = list(dict.fromkeys(id))
+    if access_mode == "template_once":
+        rows = db.query(TemplateCode.id, TemplateCode.code_enc, Workspace.pseudonym).join(
+            Project, Project.id == TemplateCode.project_id
+        ).join(
+            Workspace, TemplateCode.workspace_id == Workspace.id
+        ).filter(TemplateCode.id.in_(ids), TemplateCode.reusable.is_(False), Project.teacher_id == teacher.id)
+    else:
+        rows = db.query(Project.id, Project.code_enc, Workspace.pseudonym).join(Workspace).filter(
+            Project.id.in_(ids), Project.teacher_id == teacher.id, Project.project_type == "student"
+        )
+    by_id = {row_id: (encrypted, pseudonym) for row_id, encrypted, pseudonym in rows if pseudonym}
+    if len(by_id) != len(ids):
+        raise HTTPException(404, "Schülercode nicht gefunden.")
+    return [(decrypt_code(by_id[pid][0], settings.secret_key), by_id[pid][1]) for pid in ids]
+
+
+@router.get("/code-downloads.xlsx")
+def download_code_mapping(rows: list = Depends(selected_student_codes)):
+    return codes_xlsx(rows)
+
+
+@router.get("/code-downloads.docx")
+def download_code_cards(rows: list = Depends(selected_student_codes), settings: Settings = Depends(get_settings)):
+    return code_cards_docx(rows, settings.base_url)
+
 
 def _export_rows(db: Session, teacher: User, settings: Settings) -> list[list]:
-    header = ["Code", "Projekt-ID", "Erstellt", "Quota-Bytes", "Genutzt-Bytes", "Read-Only", "Öffentlich (Slug)", "Aufgaben zugewiesen"]
+    header = ["Code", "Projekt-ID", "Erstellt", "Quota-Bytes", "Genutzt-Bytes", "Read-Only", "Öffentlich (Slug)", "Aufgaben zugewiesen",
+              "Projektart", "Pseudonym", "Echter Nutzer"]
     rows = [header]
     projects = db.query(Project).filter_by(teacher_id=teacher.id).order_by(Project.id).all()
     stats = project_stats(db, projects)
@@ -435,6 +511,7 @@ def _export_rows(db: Session, teacher: User, settings: Settings) -> list[list]:
         ).order_by(ShareRequest.id):
             shares[pid] = slug  # letzte Freigabe gewinnt (wie zuvor id.desc().first())
     for p in projects:
+        workspace = stats["workspaces"].get(p.workspace_id)
         rows.append(
             [
                 decrypt_code(p.code_enc, settings.secret_key),
@@ -445,6 +522,9 @@ def _export_rows(db: Session, teacher: User, settings: Settings) -> list[list]:
                 "ja" if p.read_only else "nein",
                 shares.get(p.id) or "",
                 stats["tasks"].get(p.id, 0),
+                "Schüler-Beispiel" if p.project_type == "student" else "Lehrer-Beispiel",
+                workspace.pseudonym if workspace and p.project_type == "student" else "",
+                "",
             ]
         )
     return rows
@@ -659,6 +739,7 @@ def task_submissions(tid: int, teacher: User = Depends(require_teacher), db: Ses
     out = []
     for a in db.query(TaskAssignment).filter_by(task_id=t.id).order_by(TaskAssignment.id).all():
         p = db.get(Project, a.project_id)
+        workspace = db.get(Workspace, p.workspace_id) if p and p.workspace_id and p.project_type == "student" else None
         sub = db.query(Submission).filter_by(assignment_id=a.id).first()
         out.append(
             {
@@ -667,6 +748,7 @@ def task_submissions(tid: int, teacher: User = Depends(require_teacher), db: Ses
                 "course_id": p.course_id if p else None,
                 "project_title": p.title if p else "",
                 "project_id": a.project_id,
+                "pseudonym": workspace.pseudonym if workspace else None,
                 "code": decrypt_code(p.code_enc, settings.secret_key) if p else None,
                 "status": sub.status if sub else "open",
                 "submitted_at": sub.submitted_at.isoformat() if sub and sub.submitted_at else None,

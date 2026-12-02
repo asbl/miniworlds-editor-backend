@@ -25,7 +25,13 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q
 Teacher/admin pages remain on the backend origin. Pupil Bearer tokens remain in the editor tab;
 the editor never sends teacher cookies. `/play` redirects to the configured `EDITOR_URL`.
 Old tab-local unsaved drafts can be exported at `/recover` (linked from the editor code dialog); they are never deleted or sent with access tokens.
-The API names `/api/claim` and `/api/play/*` stay unchanged, as do the database and storage formats.
+The API names `/api/claim` and `/api/play/*` stay unchanged.
+
+The teacher dashboard distinguishes pupil projects and teacher examples. A pupil workspace has a
+stable pseudonym such as `BlauFuchs042`, shared by its projects and kept when a code is replaced.
+Teachers can download a new batch of personal project codes or single-use copy codes as an Excel
+name-mapping sheet or editable Word access cards. The dashboard reads completed name mappings
+locally in the browser tab. Teacher examples have no class or pupil pseudonym.
 
 ## Moodle-Link (LTI)
 
@@ -33,14 +39,17 @@ A teacher can create a **reusable** template code (`POST /api/teacher/projects` 
 `access_mode: "moodle_link"`). The code goes into the custom parameters of an external-tool activity; the
 LTI service (see `docs/lti.md` in `miniworlds-editor`) turns each launch into a pseudonymous assertion,
 and `POST /api/play/lti-bind` exchanges it: a known pseudonym opens the existing project, a new one gets
-a copy. Answers are identical to `/api/claim`, so the editor follows the same path. Only a hash of the
-pseudonym is stored — no names, no Moodle identifiers. Requires `LTI_BRIDGE_SECRET`, shared **only**
+a copy. Answers are identical to `/api/claim`, so the editor follows the same path. The external
+LTI identifier is stored as a hash and the pupil workspace receives its own generated pseudonym.
+Requires `LTI_BRIDGE_SECRET`, shared **only**
 with the LTI service; without it the route answers 503. Capability: `lti-bind`.
 
 Teacher, submitted-version and public previews embed the real editor with `?embed=1`.
 Only a checked snapshot of project files is sent by `postMessage`, to the exact editor origin.
-The frontend must declare `read-only-preview` before receiving files. Teacher cookies and tokens
-are never transferred. Configure the backend origin in the editor's `embedOrigins` and CSP
+The frontend must declare `read-only-preview` (teacher and submission previews) or
+`gallery-player` (public gallery player) before receiving files. Both are required frontend
+capabilities in `app/compatibility.json`, so the editor has to be deployed first. Teacher cookies
+and tokens are never transferred. Configure the backend origin in the editor's `embedOrigins` and CSP
 `frame-ancestors`; configure `EDITOR_URL` and `FRONTEND_ORIGINS` on the backend.
 
 ## Rate limits and passwords

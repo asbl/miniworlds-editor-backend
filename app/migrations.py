@@ -4,6 +4,7 @@ import zlib
 
 from sqlalchemy import inspect, text
 
+from .pseudonyms import available_pseudonym
 from .task_data import checkbox_answers, clean_snapshot, information_items
 
 
@@ -29,6 +30,33 @@ def remove_text_answers(conn):
                          {"items": json.dumps(cleaned, ensure_ascii=False).encode(), "id": pid})
 
 
+def backfill_pseudonyms(conn):
+    conn.execute(text("""
+        UPDATE projects SET project_type='teacher'
+        WHERE course_id IS NULL AND (
+            id IN (SELECT import_project_id FROM gallery_entries WHERE source_type='github')
+            OR 'project:' || id IN (SELECT target FROM audit_log WHERE action='offer_created')
+            OR id IN (SELECT json_extract(meta, '$.fork') FROM audit_log WHERE action='project_forked')
+        )
+    """))
+    for (wid,) in conn.execute(text("""
+        SELECT DISTINCT workspaces.id FROM workspaces JOIN projects ON projects.workspace_id=workspaces.id
+        WHERE projects.project_type='student' AND workspaces.pseudonym IS NULL
+    """)).all():
+        conn.execute(text("UPDATE workspaces SET pseudonym=:pseudonym WHERE id=:id"),
+                     {"id": wid, "pseudonym": available_pseudonym(conn)})
+    for cid, tid in conn.execute(text("""
+        SELECT template_codes.id, projects.teacher_id
+        FROM template_codes JOIN projects ON template_codes.project_id=projects.id
+        WHERE reusable=0 AND used_at IS NULL AND template_codes.workspace_id IS NULL
+    """)).all():
+        result = conn.execute(text("""
+            INSERT INTO workspaces (teacher_id, credential_version, pseudonym) VALUES (:teacher, 0, :pseudonym)
+        """), {"teacher": tid, "pseudonym": available_pseudonym(conn)})
+        conn.execute(text("UPDATE template_codes SET workspace_id=:workspace WHERE id=:id"),
+                     {"id": cid, "workspace": result.lastrowid})
+
+
 def migrate(engine) -> None:
     additions = {
         "audit_log": {"teacher_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
@@ -39,6 +67,7 @@ def migrate(engine) -> None:
             "code_readonly_days": "INTEGER DEFAULT 365",
             "workspace_id": "INTEGER REFERENCES workspaces(id) ON DELETE SET NULL",
             "course_id": "INTEGER REFERENCES courses(id) ON DELETE SET NULL",
+            "project_type": "VARCHAR(16) NOT NULL DEFAULT 'student'",
             "title": "VARCHAR(120) NOT NULL DEFAULT 'Mein Projekt'",
             "revision": "INTEGER NOT NULL DEFAULT 0",
         },
@@ -48,9 +77,11 @@ def migrate(engine) -> None:
         },
         "submission_versions": {"project_snapshot": "BLOB"},
         "public_tasks": {"example_slug": "VARCHAR(64)"},
-        "workspaces": {"password_hash": "VARCHAR(255)", "credential_version": "INTEGER NOT NULL DEFAULT 0"},
+        "workspaces": {"password_hash": "VARCHAR(255)", "credential_version": "INTEGER NOT NULL DEFAULT 0",
+                       "pseudonym": "VARCHAR(64)"},
         "courses": {"archived_at": "DATETIME"},
-        "template_codes": {"reusable": "BOOLEAN NOT NULL DEFAULT 0"},
+        "template_codes": {"reusable": "BOOLEAN NOT NULL DEFAULT 0",
+                           "workspace_id": "INTEGER REFERENCES workspaces(id) ON DELETE SET NULL"},
         "gallery_entries": {
             "short_description": "VARCHAR(300) NOT NULL DEFAULT ''",
             "screenshot": "BLOB",
@@ -82,6 +113,10 @@ def migrate(engine) -> None:
         for pid, teacher_id in conn.execute(text("SELECT id, teacher_id FROM projects WHERE workspace_id IS NULL")).all():
             result = conn.execute(text("INSERT INTO workspaces (teacher_id, credential_version) VALUES (:teacher, 0)"), {"teacher": teacher_id})
             conn.execute(text("UPDATE projects SET workspace_id=:workspace WHERE id=:pid"), {"workspace": result.lastrowid, "pid": pid})
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_workspaces_pseudonym ON workspaces (pseudonym)"))
+        if conn.execute(text("SELECT value FROM settings WHERE key='workspace_pseudonyms_v1'")).scalar() != "1":
+            backfill_pseudonyms(conn)
+            conn.execute(text("INSERT INTO settings (key, value) VALUES ('workspace_pseudonyms_v1', '1')"))
         # Auch bestehende Datenbanken bekommen die Indizes der Hot Paths. Die
         # Namen entsprechen denen aus models.py, damit create_all() sie nicht
         # ein zweites Mal anlegt.

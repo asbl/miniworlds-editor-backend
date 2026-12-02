@@ -41,7 +41,7 @@ class ClaimIn(BaseModel):
     password: str = Field(default="", max_length=256)
 
 
-def copy_from_template(db: Session, settings: Settings, invite: TemplateCode) -> tuple[Project, str]:
+def copy_from_template(db: Session, settings: Settings, invite: TemplateCode, *, binding_key: str | None = None) -> tuple[Project, str]:
     """Kopiert die Vorlage hinter einem Vorlagencode in ein neues Projekt.
 
     Einmalige Codes werden dabei als eingelöst markiert; wiederverwendbare (Moodle-Link) bleiben offen,
@@ -49,7 +49,8 @@ def copy_from_template(db: Session, settings: Settings, invite: TemplateCode) ->
     """
     source = db.get(Project, invite.project_id)
     snapshot = project_snapshot(db, settings, source)
-    p, personal_code = new_project(db, settings, source.teacher_id, source.course_id, title=source.title)
+    p, personal_code = new_project(db, settings, source.teacher_id, source.course_id,
+                                   workspace_id=invite.workspace_id, title=source.title)
     try:
         copy_project_content(db, settings, p, snapshot)
         for task in db.query(Task).join(TaskAssignment).filter(TaskAssignment.project_id == source.id):
@@ -62,6 +63,9 @@ def copy_from_template(db: Session, settings: Settings, invite: TemplateCode) ->
             raise HTTPException(413, "Die Vorlage ist zu groß. Bitte die Lehrkraft fragen.")
         if not invite.reusable:
             invite.used_at = utcnow()
+        if binding_key is not None:
+            db.add(ExternalBinding(key_hash=binding_key, link_id=invite.id, project_id=p.id))
+            log_audit(db, "system", "", "lti_bound", target=f"project:{p.id}", meta={"link": invite.id})
         db.commit()
     except Exception:
         pid = p.id
@@ -114,7 +118,8 @@ def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), s
         db.delete(attempt)
         db.commit()
     token = make_student_token(settings.secret_key, p.id, student_binding(db, p), settings.student_token_hours)
-    return {"token": token, "project_id": p.id, "read_only": bool(read_only_reason(db, p)), "personal_code": personal_code}
+    return {"token": token, "project_id": p.id, "read_only": bool(read_only_reason(db, p)),
+            "personal_code": personal_code, "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
 
 
 class LtiBindIn(BaseModel):
@@ -152,15 +157,14 @@ def bind_lti(body: LtiBindIn, request: Request, db: Session = Depends(get_db), s
             db.delete(existing)
             db.commit()
     if project is None:
-        project, personal_code = copy_from_template(db, settings, link)
-        db.add(ExternalBinding(key_hash=key, link_id=link.id, project_id=project.id))
-        log_audit(db, "system", "", "lti_bound", target=f"project:{project.id}", meta={"link": link.id})
-        db.commit()
+        project, personal_code = copy_from_template(db, settings, link, binding_key=key)
     else:
         personal_code = None
     require_active_code(db, project)
     token = make_student_token(settings.secret_key, project.id, student_binding(db, project), settings.student_token_hours)
-    return {"token": token, "project_id": project.id, "read_only": bool(read_only_reason(db, project)), "personal_code": personal_code}
+    workspace = db.get(Workspace, project.workspace_id) if project.workspace_id else None
+    return {"token": token, "project_id": project.id, "read_only": bool(read_only_reason(db, project)),
+            "personal_code": personal_code, "pseudonym": workspace.pseudonym if workspace and project.project_type == "student" else None}
 
 
 @router.get("/play/project")
@@ -194,11 +198,13 @@ def get_project(p: Project = Depends(get_student_project), db: Session = Depends
         )
     sr = db.query(ShareRequest).filter_by(project_id=p.id).order_by(ShareRequest.id.desc()).first()
     media = db.query(MediaAsset).filter_by(project_id=p.id).order_by(MediaAsset.id).all()
+    workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
     return {
         "project_id": p.id,
         "title": p.title,
         "revision": p.revision,
         "workspace_id": p.workspace_id,
+        "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None,
         "course_id": p.course_id,
         "read_only": bool(read_only_reason(db, p)),
         "read_only_reason": read_only_reason(db, p),
@@ -211,7 +217,7 @@ def get_project(p: Project = Depends(get_student_project), db: Session = Depends
         "license_choices": LICENSE_CHOICES,
         "share": {"status": sr.status, "slug": sr.slug} if sr else None,
         "code_expires_at": code_expiry(db, p),
-        "password_protected": bool(db.get(Workspace, p.workspace_id).password_hash) if p.workspace_id else False,
+        "password_protected": bool(workspace and workspace.password_hash),
     }
 
 
@@ -232,7 +238,8 @@ def create_student_project(body: StudentProjectIn, p: Project = Depends(get_stud
         raise HTTPException(422, "Bitte einen Projekttitel eingeben")
     if db.query(Project).filter_by(workspace_id=p.workspace_id).count() >= 30:
         raise HTTPException(409, "In diesem Arbeitsbereich sind bereits 30 Projekte vorhanden")
-    project, _ = new_project(db, settings, p.teacher_id, p.course_id, p.workspace_id, body.title.strip())
+    project, _ = new_project(db, settings, p.teacher_id, p.course_id, p.workspace_id, body.title.strip(),
+                             project_type=p.project_type)
     db.commit()
     return {"project_id": project.id, "token": make_student_token(settings.secret_key, project.id, student_binding(db, project), settings.student_token_hours)}
 

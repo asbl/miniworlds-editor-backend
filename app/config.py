@@ -35,7 +35,7 @@ class Settings:
     gallery_url: str = "https://gallery.miniworlds.opencoding.de"  # öffentliche Galerie-Subdomain
     gallery_host_aliases: str = "gallerie.miniworlds.opencoding.de"  # weitere Hosts, die die Galerie zeigen (kommagetrennt)
     launch_host: str = "miniworlds.opencoding.de"  # Host, auf dem GET / die Launch-Page zeigt
-    docs_url: str = "https://github.com/asbl/miniworlds"  # Doku-Link der Launch-Page
+    docs_url: str = "https://miniworldmaker.de/de/"  # Doku-Link der Launch-Page
     gallery_catalog_url: str = "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"
     gallery_repo_allowlist: str = "asbl/"  # kommagetrennte Owner-Präfixe, die importiert werden dürfen
     gallery_allow_file_urls: bool = False  # file://-Remotes nur für lokale Tests
@@ -121,7 +121,7 @@ def load_settings() -> Settings:
         gallery_url=os.environ.get("GALLERY_URL", "https://gallery.miniworlds.opencoding.de"),
         gallery_host_aliases=os.environ.get("GALLERY_HOST_ALIASES", "gallerie.miniworlds.opencoding.de"),
         launch_host=os.environ.get("LAUNCH_HOST", "miniworlds.opencoding.de"),
-        docs_url=os.environ.get("DOCS_URL", "https://github.com/asbl/miniworlds"),
+        docs_url=os.environ.get("DOCS_URL", Settings.docs_url),
         gallery_catalog_url=os.environ.get("GALLERY_CATALOG_URL", "https://raw.githubusercontent.com/asbl/miniworlds_gallery/main/gallery.json"),
         gallery_repo_allowlist=os.environ.get("GALLERY_REPO_ALLOWLIST", "asbl/"),
         gallery_allow_file_urls=os.environ.get("GALLERY_ALLOW_FILE_URLS", "0") == "1",
