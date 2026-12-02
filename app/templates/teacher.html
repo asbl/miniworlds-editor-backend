@@ -22,10 +22,16 @@
   <div id="courses-list"></div>
   <h3>Codes erstellen</h3>
   <form id="project-create-form" class="filter-bar">
+    <label>Projektart <select name="project_type"><option value="student">Schüler-Beispiel</option><option value="teacher">Lehrer-Beispiel</option></select></label>
     <label>Anzahl <input name="count" type="number" min="1" max="200" value="10" required></label>
     <label>Klasse <select name="course_id" class="course-picker"></select></label>
-    <label>Startprojekt <select name="template_project_id" id="starter-project"><option value="">Leeres Projekt</option></select></label>
-    <label>Zugang <select name="access_mode"><option value="project">Projekt öffnen</option><option value="template_once">Vorlage einmalig kopieren</option><option value="moodle_link">Wiederverwendbar (Moodle-Link)</option></select></label>
+    <label>Projekttitel <input name="title" maxlength="120" placeholder="Optional"></label>
+    <label>Startprojekt <select name="template_project_id" id="starter-project" aria-describedby="starter-hint"><option value="">Leeres Projekt</option></select></label>
+    <label>Zugang <select name="access_mode" aria-describedby="access-mode-hint"><option value="project">Persönlicher Projektcode</option><option value="template_once">Einmaliger Kopiercode</option><option value="moodle_link">Moodle-Link</option></select></label>
+    <div class="code-form-help">
+      <p class="muted" id="starter-hint"><strong>Startprojekt</strong> bestimmt, mit welchem Programm, welchen Medien und zugewiesenen Aufgaben neue Projekte beginnen. Das Original bleibt erhalten.</p>
+      <p class="muted" id="access-mode-hint"></p>
+    </div>
     <details><summary>Gültigkeit</summary>
       <label class="project-access-field">Bearbeitbar bis <input type="datetime-local" name="writable_until"></label>
       <label class="project-access-field">Tage nach Schreibschutz <input type="number" name="code_readonly_days" min="1" max="36500" value="365"></label>
@@ -34,12 +40,17 @@
     </details>
     <button>Codes erzeugen</button>
   </form>
-  <p class="muted">Codes auf <a href="https://editor.opencoding.de" target="_blank" rel="noopener">editor.opencoding.de</a> eingeben.</p>
+  <p class="muted">Projekt- und Kopiercodes im <a href="/play" target="_blank" rel="noopener">Editor</a> eingeben.</p>
   <div id="new-codes" class="code-box hidden"></div>
+  <div id="new-code-downloads" class="toolbar" hidden>
+    <a id="download-name-mapping" download>Namenszuordnung als Excel</a>
+    <a id="download-code-cards" download>QR-Zugangskarten als Word-Dokument</a>
+  </div>
   <h3>Projekte</h3>
   <div class="filter-bar">
     <label>Klasse <select id="project-filter-course" class="course-picker" data-all="true"></select></label>
-    <label>Suche <input id="project-search" placeholder="Titel, ID oder lokaler Name"></label>
+    <label>Projektart <select id="project-filter-type"><option value="">Alle Projektarten</option><option value="teacher">Lehrer-Beispiele</option><option value="student">Schüler-Beispiele</option></select></label>
+    <label>Suche <input id="project-search" placeholder="Titel, Pseudonym, ID oder Name"></label>
     <label>Status <select id="project-filter-state"><option value="">Alle</option><option value="active">Bearbeitbar</option><option value="readonly">Schreibgeschützt</option></select></label>
     <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
   </div>
@@ -51,16 +62,16 @@
     <button id="bulk-move" type="button" class="secondary" disabled>Zuordnen</button>
   </div>
   <div class="table-wrap"><table id="projects-table">
-    <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th data-local-names hidden>Name</th><th>Code</th><th>Klasse</th><th>Speicher</th><th>Status</th><th>Letzter Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
+    <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th>Projektart</th><th>Pseudonym</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Klasse</th><th>Speicher</th><th>Status</th><th>Letzter Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
   </table></div>
   <details class="panel">
     <summary>Export und Namenszuordnung</summary>
     <p><a href="/api/teacher/projects.xlsx">Excel</a> · <a href="/api/teacher/projects.csv">CSV</a></p>
-    <p class="muted">Datei mit den Spalten „Code“ und „Name“. Bleibt nur in diesem Tab.</p>
+    <p class="muted">Trage die echten Namen in „Echter Nutzer“ ein und lade die Datei hier zur Zuordnung. Die Namen bleiben in diesem Browser-Tab.</p>
     <label>Zuordnungsdatei <input type="file" id="namejoin-file" accept=".xlsx,.xls,.csv"></label>
     <span id="namejoin-status" role="status"></span>
   </details>
-  <details class="panel"><summary>Vorlagencodes</summary><p class="muted">Jeder Code erstellt eine eigene Kopie und verfällt danach.</p><div id="template-codes"></div></details>
+  <details class="panel"><summary>Kopiercodes und Moodle-Links</summary><div id="template-codes"></div></details>
   <details class="panel"><summary>Abgabespeicher</summary><p id="archive-policy" class="muted"></p></details>
 </section>
 <section id="tab-tasks" class="tab-panel hidden">

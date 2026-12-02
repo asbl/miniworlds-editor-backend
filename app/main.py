@@ -165,7 +165,7 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
             if response is None:
                 exclusive = (
                     request.url.path.startswith(("/api/teacher/", "/api/admin/"))
-                    or request.url.path in {"/api/claim", "/api/play/password"}
+                    or request.url.path in {"/api/claim", "/api/play/password", "/api/play/lti-bind"}
                 ) and not _is_gallery_import(request.url.path, request.method)
                 async with async_write_lock(state.settings, exclusive=exclusive):
                     response = await call_next(request)

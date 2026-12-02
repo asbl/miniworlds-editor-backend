@@ -1,3 +1,4 @@
+{% set github_url = "https://github.com/asbl/miniworlds" -%}
 <!doctype html>
 <html lang="de">
 <head>
@@ -13,6 +14,7 @@
   <nav aria-label="Hauptnavigation">
     <a href="{{ gallery_url }}">Galerie</a>
     <a href="{{ docs_url }}" target="_blank" rel="noopener">Dokumentation</a>
+    <a href="{{ github_url }}" target="_blank" rel="noopener">GitHub-Repository</a>
     <a href="{{ teacher_url }}">Lehrerbereich</a>
   </nav>
 </header>
@@ -31,6 +33,10 @@
   <a class="launch-card" href="{{ docs_url }}" target="_blank" rel="noopener">
     <h2>Dokumentation</h2>
     <p>Engine-Referenz und Beispiele zum Nachlesen.</p>
+  </a>
+  <a class="launch-card" href="{{ github_url }}" target="_blank" rel="noopener">
+    <h2>GitHub-Repository</h2>
+    <p>Quellcode der miniworlds-Engine ansehen.</p>
   </a>
   <a class="launch-card" href="{{ teacher_url }}">
     <h2>Lehrerbereich</h2>

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Literal
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+
+ProjectType = Literal["student", "teacher"]
 
 
 def utcnow() -> datetime:
@@ -102,6 +105,7 @@ class Workspace(Base):
     __tablename__ = "workspaces"
     id: Mapped[int] = mapped_column(primary_key=True)
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    pseudonym: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     password_hash: Mapped[str | None] = mapped_column(String(255))
     credential_version: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -114,6 +118,7 @@ class Project(Base):
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), index=True)
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)
+    project_type: Mapped[str] = mapped_column(String(16), default="student")
     title: Mapped[str] = mapped_column(String(120), default="Mein Projekt")
     revision: Mapped[int] = mapped_column(Integer, default=0)
     quota_bytes: Mapped[int] = mapped_column(Integer, default=10 * 1024 * 1024)
@@ -138,6 +143,7 @@ class TemplateCode(Base):
     __tablename__ = "template_codes"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"))
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     code_enc: Mapped[str] = mapped_column(String(512))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

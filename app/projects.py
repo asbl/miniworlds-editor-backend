@@ -3,6 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, update
 
 from .models import Course, Project, Save, Submission, Task, TaskAssignment, Workspace, aware, utcnow
+from .pseudonyms import available_pseudonym
 from .security import encrypt_code, gen_code, hash_code
 from .services import compute_used_bytes, default_quota
 
@@ -82,17 +83,24 @@ def assign_templates(db, p):
         db.add(Submission(assignment_id=a.id, project_id=p.id))
 
 
-def new_project(db, settings, teacher_id, course_id=None, workspace_id=None, title="Mein Projekt"):
+def new_workspace(db, teacher_id, *, student):
+    workspace = Workspace(teacher_id=teacher_id)
+    db.add(workspace)
+    db.flush()
+    if student:
+        workspace.pseudonym = available_pseudonym(db)
+    return workspace
+
+
+def new_project(db, settings, teacher_id, course_id=None, workspace_id=None, title="Mein Projekt", *, project_type="student"):
     course = owned_course(db, teacher_id, course_id)
     if course and course.archived:
         raise HTTPException(409, "In einer archivierten Klasse können keine Projekte angelegt werden")
-    if workspace_id is None:
-        workspace = Workspace(teacher_id=teacher_id)
-        db.add(workspace)
-        db.flush()
-        workspace_id = workspace.id
+    workspace = db.get(Workspace, workspace_id) if workspace_id is not None else new_workspace(
+        db, teacher_id, student=project_type == "student",
+    )
     code = gen_code(10)
-    p = Project(teacher_id=teacher_id, workspace_id=workspace_id, course_id=course_id,
+    p = Project(teacher_id=teacher_id, workspace_id=workspace.id, course_id=course_id, project_type=project_type,
                 title=title, revision=0, code_hash=hash_code(code),
                 code_enc=encrypt_code(code, settings.secret_key), quota_bytes=default_quota(db, settings),
                 code_readonly_days=settings.code_readonly_days)

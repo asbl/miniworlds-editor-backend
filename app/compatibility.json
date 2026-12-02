@@ -11,7 +11,8 @@
       "max": 1
     },
     "capabilities": [
-      "read-only-preview"
+      "read-only-preview",
+      "gallery-player"
     ]
   },
   "capabilities": [

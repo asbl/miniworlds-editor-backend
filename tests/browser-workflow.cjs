@@ -45,6 +45,27 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.locator('#project-create-form button').click();
     await page.locator('#projects-table tbody tr').nth(1).waitFor();
     const codes=(await page.locator('#new-codes').innerText()).trim().split('\n');assert.equal(codes.length,2);
+    const [pseudonym, code] = codes[0].split(' · ');
+    assert.match(pseudonym, /\d{3}$/);
+    const xlsx = await context.request.get(new URL(await page.locator('#download-name-mapping').getAttribute('href'), base).href);
+    assert.equal(xlsx.status(), 200);
+    const cards = await context.request.get(new URL(await page.locator('#download-code-cards').getAttribute('href'), base).href);
+    assert.equal(cards.status(), 200);
+    const updatedMapping = await page.evaluate(bytes => {
+      const workbook = XLSX.read(new Uint8Array(bytes), {type:'array'});
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      XLSX.utils.sheet_add_aoa(sheet, [['Lokaler Testname']], {origin:'C2'});
+      return [...new Uint8Array(XLSX.write(workbook, {type:'array', bookType:'xlsx'}))];
+    }, [...await xlsx.body()]);
+    await page.locator('summary').getByText('Export und Namenszuordnung', {exact:true}).click();
+    await page.locator('#namejoin-file').setInputFiles({
+      name:'namenszuordnung.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer:Buffer.from(updatedMapping),
+    });
+    await page.getByRole('cell', {name:'Lokaler Testname', exact:true}).waitFor();
+    await page.locator('#project-filter-type').selectOption('teacher');
+    await page.getByText('Keine passenden Projekte.').waitFor();
+    await page.locator('#project-filter-type').selectOption('student');
     assert.equal(await page.locator('#bulk-lock').isDisabled(),true);
     await page.locator('.project-select').first().check();assert.equal(await page.locator('#bulk-lock').isEnabled(),true);
     await page.locator('.project-select').first().uncheck();
@@ -82,6 +103,9 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await card.getByRole('button',{name:'Klasse und neuen Projekten zuweisen'}).click();
     await page.waitForFunction(()=>document.getElementById('tasks-list').textContent.includes('2 Zuweisungen'));
     assert.ok(await page.locator('#tasks-list').getByText('Programm getestet', {exact:false}).count());
+    await page.goto(base + '/play/card#' + code);
+    assert.equal(await page.locator('#card-code').inputValue(), code);
+    assert.equal(new URL(page.url()).hash, '');
     assert.deepEqual(errors, []);
     console.log('PASS: Admin-Einstellungen, Klassen, Projektcodes, Zugang, Aufgaben und Zuweisungen. Schüler- und Vorschauabläufe werden mit dem vollständigen Editor geprüft.');
   } finally {await browser.close();}

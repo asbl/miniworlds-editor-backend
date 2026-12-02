@@ -198,7 +198,8 @@ def test_code_endpoints_need_the_codes_scope(client, client2, app, teacher_csrf)
     assert client2.get("/api/teacher/share-requests", headers=key_headers(read_only)).status_code == 403
 
     # Massenexporte mit allen Codes bleiben der Lehrkraft selbst vorbehalten.
-    for export in ("/api/teacher/projects.xlsx", "/api/teacher/projects.csv"):
+    for export in ("/api/teacher/projects.xlsx", "/api/teacher/projects.csv",
+                   f"/api/teacher/code-downloads.xlsx?id={pid}", f"/api/teacher/code-downloads.docx?id={pid}"):
         assert client2.get(export, headers=key_headers(with_codes)).status_code == 403,\
             "Export {export} darf nur mit Sitzung möglich sein"
         assert client.get(export, headers={"X-CSRF-Token": teacher_csrf}).status_code == 200
@@ -252,6 +253,7 @@ def test_every_teacher_endpoint_has_a_documented_scope(app):
     """Neue Lehrer-Endpunkte dürfen nicht stillschweigend für Schlüssel freigegeben sein."""
     session_only = {"/api/teacher/api-keys", "/api/teacher/api-keys/scopes", "/api/teacher/api-keys/{kid}",
                     "/api/teacher/export", "/api/teacher/projects.xlsx", "/api/teacher/projects.csv",
+                    "/api/teacher/code-downloads.xlsx", "/api/teacher/code-downloads.docx",
                     "/api/teacher/offers", "/api/teacher/share-declaration"}
     checked = 0
     for path, methods in app.openapi()["paths"].items():

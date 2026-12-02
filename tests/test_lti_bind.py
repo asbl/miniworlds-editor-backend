@@ -48,6 +48,7 @@ def test_ein_kind_bekommt_immer_dasselbe_projekt(client, kurs_link):
     again = binden(client, link=kurs_link)
     assert again.status_code == 200
     assert again.json()["project_id"] == first.json()["project_id"]
+    assert again.json()["pseudonym"] == first.json()["pseudonym"]
     assert again.json()["personal_code"] is None  # sein Code wurde beim ersten Mal genannt
 
 
@@ -62,6 +63,7 @@ def test_zweites_kind_bekommt_ein_eigenes_projekt(client, kurs_link):
     second = binden(client, link=kurs_link, binding="kind-2")
     assert first.status_code == 200 and second.status_code == 200
     assert first.json()["project_id"] != second.json()["project_id"]
+    assert first.json()["pseudonym"] != second.json()["pseudonym"]
 
 
 def test_abgelaufene_und_fremde_zusicherung(client, kurs_link):

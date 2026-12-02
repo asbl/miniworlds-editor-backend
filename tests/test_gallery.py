@@ -383,9 +383,16 @@ def test_bulk_from_catalog_idempotent(gclient, gteacher, tmp_path, gsettings):
     assert gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "egal"}, headers={"X-CSRF-Token": gteacher}).status_code == 400
 
 
-def test_launch_page_and_gallery_html(gclient, gteacher):
+def test_launch_page_and_gallery_html(gclient, gsettings):
+    gsettings.base_url = "https://backend.editor.opencoding.de"
     r = gclient.get("/", headers={"host": "miniworlds.opencoding.de"})
     assert r.status_code == 200 and "editor.opencoding.de" in r.text and "gallery.miniworlds.opencoding.de" in r.text
+    assert 'href="https://miniworldmaker.de/de/" target="_blank" rel="noopener">Dokumentation</a>' in r.text
+    assert 'href="https://github.com/asbl/miniworlds" target="_blank" rel="noopener">GitHub-Repository</a>' in r.text
+    r = gclient.get("/", headers={"host": "backend.editor.opencoding.de"}, follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "https://miniworlds.opencoding.de/"
+    r = gclient.get("/play", headers={"host": "backend.editor.opencoding.de"}, follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "https://editor.opencoding.de/?project-code=1"
     r = gclient.get("/", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"].startswith("/play")
     r = gclient.get("/gallery")

@@ -226,12 +226,16 @@ def read_example(checkout: Path, repo_path: str | None, settings: Settings) -> E
 def create_import_project(db: Session, settings: Settings, teacher: User, title: str, ex: ExampleFiles, slug: str, repo_url: str, license_label: str) -> tuple[Project, Snapshot]:
     """Legt Galerie-Projekt + Save + Medien + ShareRequest + Snapshot an (eingefroren)."""
     from .routes.share_api import _freeze_snapshot
+    from .projects import new_workspace
 
     code = gen_code()
+    workspace = new_workspace(db, teacher.id, student=False)
     p = Project(
         code_hash=hash_code(code),
         code_enc=encrypt_code(code, settings.secret_key),
         teacher_id=teacher.id,
+        workspace_id=workspace.id,
+        project_type="teacher",
         title=title[:120],
         read_only=True,
         quota_bytes=default_quota(db, settings),
