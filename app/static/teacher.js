@@ -98,7 +98,9 @@
       head.innerHTML = `<h4>${esc(p.title)} <small>#${p.id}</small></h4>`;
       head.append(button("Schließen", () => menu.close()));
       menu.append(head, actions);
-      actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); });
+      // Capture-Phase: das Menü schließt vor der Aktion, sonst läge der Zugangs-Dialog über einem
+      // noch offenen Modal und der Fokus kehrte in den inaktiven Zeilen-Dialog zurück.
+      actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); }, true);
       row.querySelector(".local-name").hidden = !localNameCount;
       actions.append(button("Zugang einstellen", async () => editAccess(p)));
       if (p.password_protected) actions.append(button("Passwort zurücksetzen", async () => {

@@ -8,6 +8,9 @@ import time
 
 import pytest
 
+from app.models import TemplateCode
+from app.security import encrypt_code, hash_code
+
 from .conftest import create_project, make_teacher
 
 SECRET = "bruecke"
@@ -152,3 +155,27 @@ def test_fremder_leerer_link_bleibt_verborgen(client, client2, teacher_csrf):
     assert client2.delete(f"/api/teacher/template-codes/{link['id']}",
                           headers={"X-CSRF-Token": other_csrf}).status_code == 404
     assert client.get("/api/teacher/template-codes").json()["codes"][0]["code"] == code
+
+
+def test_link_in_archivierter_klasse_wird_nicht_angelegt(client, teacher_csrf):
+    """Sonst bekäme jedes Kind erst beim ersten Start einen 409 zu sehen."""
+    course = client.post("/api/teacher/courses", json={"title": "Alt", "school_year": "2025/26"},
+                         headers={"X-CSRF-Token": teacher_csrf}).json()
+    assert client.patch(f"/api/teacher/courses/{course['id']}", json={"archived": True},
+                        headers={"X-CSRF-Token": teacher_csrf}).status_code == 200
+    answer = client.post("/api/teacher/projects", json={"access_mode": "moodle_link", "course_id": course["id"]},
+                         headers={"X-CSRF-Token": teacher_csrf})
+    assert answer.status_code == 409
+    assert "archiviert" in answer.text
+    assert client.get("/api/teacher/template-codes").json()["codes"] == []
+
+
+def test_verwaister_link_antwortet_mit_401(client, app, settings):
+    """Weder Startprojekt noch Lehrkraft: sauber abweisen, nicht als Serverfehler."""
+    settings.lti_bridge_secret = SECRET
+    code = "VERWAIST-1"
+    with app.state.SessionLocal() as db:
+        db.add(TemplateCode(code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key), reusable=True))
+        db.commit()
+    answer = binden(client, link=code)
+    assert answer.status_code == 401, answer.text

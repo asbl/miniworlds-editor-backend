@@ -48,6 +48,9 @@ def copy_from_template(db: Session, settings: Settings, invite: TemplateCode, *,
     weil `/lti-bind` je Pseudonym genau ein Projekt anlegt. Ein Link ohne Startprojekt beginnt leer.
     """
     source = db.get(Project, invite.project_id) if invite.project_id is not None else None
+    if source is None and invite.teacher_id is None:
+        # Verwaister Code (weder Projekt noch Lehrkraft): sauber abweisen statt 500 beim Anlegen.
+        raise HTTPException(401, "Dieser Zugang ist nicht mehr gültig. Bitte die Lehrkraft fragen.")
     snapshot = project_snapshot(db, settings, source) if source else None
     p, personal_code = new_project(db, settings, source.teacher_id if source else invite.teacher_id,
                                    source.course_id if source else invite.course_id,

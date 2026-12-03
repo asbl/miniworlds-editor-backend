@@ -220,12 +220,22 @@ def test_migration_erlaubt_moodle_link_ohne_startprojekt(app, client, teacher_cs
             SELECT id, project_id, workspace_id, code_hash, code_enc, expires_at, used_at, reusable FROM template_codes""")
         dbapi.execute("DROP TABLE template_codes")
         dbapi.execute("ALTER TABLE template_codes_alt RENAME TO template_codes")
+        # Überrest eines abgebrochenen Laufs: CREATE TABLE läuft bei SQLite außerhalb der Transaktion.
+        dbapi.execute("CREATE TABLE template_codes_new (id INTEGER)")
     finally:
         dbapi.close()
 
     migrate(app.state.engine)
     migrate(app.state.engine)  # idempotent
-    assert {c["name"]: c["nullable"] for c in inspect(app.state.engine).get_columns("template_codes")}["project_id"]
+    columns = {c["name"]: c for c in inspect(app.state.engine).get_columns("template_codes")}
+    assert columns["project_id"]["nullable"]
+    # Ziel-Schema kommt aus dem Modell: Spalten und ON DELETE-Regeln dürfen nicht verloren gehen.
+    foreign_keys = {fk["constrained_columns"][0]: (fk["referred_table"], (fk.get("options") or {}).get("ondelete"))
+                    for fk in inspect(app.state.engine).get_foreign_keys("template_codes")}
+    assert foreign_keys["project_id"] == ("projects", "CASCADE")
+    assert foreign_keys["course_id"] == ("courses", "SET NULL")
+    assert foreign_keys["teacher_id"] == ("users", "CASCADE")
+    assert "template_codes_new" not in inspect(app.state.engine).get_table_names()
 
     # Der bestehende Link funktioniert weiter und hängt jetzt am Startprojekt seiner Lehrkraft.
     assert binden(client, link=link, binding="kind-alt").json()["project_id"] == gebunden.json()["project_id"]

@@ -112,7 +112,7 @@ def utc_date(value):
 def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """Erzeugt Projekt-Codes. Klartext-Codes werden nur einmalig zurückgegeben (später: GET /projects/{id}/code)."""
     count = body.count
-    owned_course(db, teacher.id, body.course_id)
+    course = owned_course(db, teacher.id, body.course_id)
     title = body.title.strip() if body.title is not None else None
     if title == "":
         raise HTTPException(422, "Bitte einen Projekttitel eingeben.")
@@ -127,6 +127,9 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
                 raise HTTPException(422, "Vorlagencodes verwenden die Klasse des Startprojekts. Bitte diese Klasse auswählen.")
         elif not reusable:
             raise HTTPException(422, "Bitte ein Startprojekt auswählen.")
+        elif course is not None and course.archived:
+            # Sonst entsteht ein Link, den jedes Kind erst beim ersten Start als Fehler sieht.
+            raise HTTPException(409, "In einer archivierten Klasse können keine Links angelegt werden.")
         # `moodle_link` bleibt wiederverwendbar: der Code liegt im Moodle-Kurs, je Kind entsteht eine eigene Kopie.
         # Ohne Startprojekt beginnt jede Kopie leer, in der hier gewählten Klasse.
         out = []
@@ -134,7 +137,7 @@ def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teach
             code = gen_code(16)
             workspace = None if reusable else new_workspace(db, teacher.id, student=True)
             row = TemplateCode(project_id=source.id if source else None, teacher_id=teacher.id,
-                               course_id=source.course_id if source else body.course_id,
+                               course_id=None if source else body.course_id,
                                workspace_id=workspace.id if workspace else None,
                                code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key),
                                expires_at=utc_date(body.code_expires_at), reusable=reusable)
@@ -390,8 +393,10 @@ def revoke_template_code(cid: int, teacher: User = Depends(require_teacher), db:
     if row.teacher_id is not None:
         if row.teacher_id != teacher.id:
             raise HTTPException(404, "Code nicht gefunden")
-    else:
+    elif row.project_id is not None:
         _owned_project(db, teacher, row.project_id)
+    else:
+        raise HTTPException(404, "Code nicht gefunden")
     db.delete(row)
     db.commit()
     return {"ok": True}
