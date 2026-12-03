@@ -45,22 +45,25 @@ def copy_from_template(db: Session, settings: Settings, invite: TemplateCode, *,
     """Kopiert die Vorlage hinter einem Vorlagencode in ein neues Projekt.
 
     Einmalige Codes werden dabei als eingelöst markiert; wiederverwendbare (Moodle-Link) bleiben offen,
-    weil `/lti-bind` je Pseudonym genau ein Projekt anlegt.
+    weil `/lti-bind` je Pseudonym genau ein Projekt anlegt. Ein Link ohne Startprojekt beginnt leer.
     """
-    source = db.get(Project, invite.project_id)
-    snapshot = project_snapshot(db, settings, source)
-    p, personal_code = new_project(db, settings, source.teacher_id, source.course_id,
-                                   workspace_id=invite.workspace_id, title=source.title)
+    source = db.get(Project, invite.project_id) if invite.project_id is not None else None
+    snapshot = project_snapshot(db, settings, source) if source else None
+    p, personal_code = new_project(db, settings, source.teacher_id if source else invite.teacher_id,
+                                   source.course_id if source else invite.course_id,
+                                   workspace_id=invite.workspace_id,
+                                   title=source.title if source else "Mein Projekt")
     try:
-        copy_project_content(db, settings, p, snapshot)
-        for task in db.query(Task).join(TaskAssignment).filter(TaskAssignment.project_id == source.id):
-            if not db.query(TaskAssignment).filter_by(project_id=p.id, task_id=task.id).first():
-                assignment = TaskAssignment(project_id=p.id, task_id=task.id)
-                db.add(assignment)
-                db.flush()
-                db.add(Submission(assignment_id=assignment.id, project_id=p.id))
-        if compute_used_bytes(db, p) > p.quota_bytes:
-            raise HTTPException(413, "Die Vorlage ist zu groß. Bitte die Lehrkraft fragen.")
+        if source is not None:
+            copy_project_content(db, settings, p, snapshot)
+            for task in db.query(Task).join(TaskAssignment).filter(TaskAssignment.project_id == source.id):
+                if not db.query(TaskAssignment).filter_by(project_id=p.id, task_id=task.id).first():
+                    assignment = TaskAssignment(project_id=p.id, task_id=task.id)
+                    db.add(assignment)
+                    db.flush()
+                    db.add(Submission(assignment_id=assignment.id, project_id=p.id))
+            if compute_used_bytes(db, p) > p.quota_bytes:
+                raise HTTPException(413, "Die Vorlage ist zu groß. Bitte die Lehrkraft fragen.")
         if not invite.reusable:
             invite.used_at = utcnow()
         if binding_key is not None:

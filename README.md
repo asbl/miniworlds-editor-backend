@@ -39,7 +39,9 @@ A teacher can create a **reusable** template code (`POST /api/teacher/projects` 
 `access_mode: "moodle_link"`). The code goes into the custom parameters of an external-tool activity; the
 LTI service (see `docs/lti.md` in `miniworlds-editor`) turns each launch into a pseudonymous assertion,
 and `POST /api/play/lti-bind` exchanges it: a known pseudonym opens the existing project, a new one gets
-a copy. Answers are identical to `/api/claim`, so the editor follows the same path. The external
+a copy. Without `template_project_id` the link starts every pupil with an empty project in the class
+given by `course_id` (or without a class). Answers are identical to `/api/claim`, so the editor follows
+the same path. The external
 LTI identifier is stored as a hash and the pupil workspace receives its own generated pseudonym.
 Requires `LTI_BRIDGE_SECRET`, shared **only**
 with the LTI service; without it the route answers 503. Capability: `lti-bind`.

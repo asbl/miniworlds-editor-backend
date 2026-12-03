@@ -57,6 +57,57 @@ def backfill_pseudonyms(conn):
                      {"id": cid, "workspace": result.lastrowid})
 
 
+def allow_empty_template_codes(conn):
+    """Moodle-Links dürfen ohne Startprojekt ausgestellt werden.
+
+    SQLite kann `NOT NULL` nicht aufheben, deshalb wird die Tabelle neu aufgebaut. Das Ziel-Schema
+    kommt aus dem Modell, damit spätere Spalten und `ON DELETE`-Regeln nicht auseinanderlaufen. Der
+    Tausch würde die Moodle-Zuordnungen in `external_bindings` mitlöschen (ON DELETE CASCADE); sie
+    werden gesichert und unverändert zurückgeschrieben — sonst bekämen angemeldete Kinder neue Projekte.
+
+    `CREATE TABLE` läuft bei SQLite außerhalb der Transaktion (erst DML beginnt sie). Ein Abbruch
+    hinterlässt daher die Zwischentabellen; sie werden zu Beginn verworfen, damit der Start nicht
+    dauerhaft an „table ... already exists“ scheitert.
+    """
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    from .models import TemplateCode
+
+    inspector = inspect(conn)
+    columns = {c["name"]: c for c in inspector.get_columns("template_codes")}
+    if columns.get("project_id", {}).get("nullable"):
+        return
+    conn.execute(text("DROP TABLE IF EXISTS template_codes_new"))
+    conn.execute(text("DROP TABLE IF EXISTS temp.bindings_keep"))
+    bindings = "id, key_hash, link_id, project_id, created_at"
+    conn.execute(text(f"CREATE TEMP TABLE bindings_keep AS SELECT {bindings} FROM external_bindings"))
+
+    target = TemplateCode.__table__
+    ddl = str(CreateTable(target).compile(dialect=conn.dialect)).strip()
+    conn.execute(text(ddl.replace("CREATE TABLE template_codes", "CREATE TABLE template_codes_new", 1)))
+
+    derived = {"teacher_id", "course_id"}
+    carried, selected = [], []
+    for column in target.columns:
+        name = column.name
+        carried.append(name)
+        if name in columns:
+            selected.append(f"tc.{name}")
+        elif name in derived:
+            selected.append(f"(SELECT {name} FROM projects WHERE projects.id = tc.project_id)")
+        else:
+            raise ValueError(f"template_codes: Spalte {name} fehlt und lässt sich nicht ableiten.")
+    conn.execute(text(f"INSERT INTO template_codes_new ({', '.join(carried)}) SELECT {', '.join(selected)} FROM template_codes tc"))
+    conn.execute(text("DROP TABLE template_codes"))
+    conn.execute(text("ALTER TABLE template_codes_new RENAME TO template_codes"))
+    # Indizes erst nach dem Tausch: ihre Namen sind in SQLite datenbankweit eindeutig und noch
+    # von der alten Tabelle belegt.
+    for index in target.indexes:
+        conn.execute(text(str(CreateIndex(index))))
+    conn.execute(text(f"INSERT OR REPLACE INTO external_bindings ({bindings}) SELECT {bindings} FROM bindings_keep"))
+    conn.execute(text("DROP TABLE bindings_keep"))
+
+
 def migrate(engine) -> None:
     additions = {
         "audit_log": {"teacher_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
@@ -107,6 +158,7 @@ def migrate(engine) -> None:
             for name, definition in columns.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {definition}"))
+        allow_empty_template_codes(conn)
         # Bestehende Codes erhalten jeweils einen eigenen, namenlosen Arbeitsbereich.
         conn.execute(text("UPDATE projects SET read_only_at=CURRENT_TIMESTAMP WHERE read_only=1 AND read_only_at IS NULL"))
         conn.execute(text("UPDATE courses SET archived_at=CURRENT_TIMESTAMP WHERE archived=1 AND archived_at IS NULL"))
@@ -127,6 +179,7 @@ def migrate(engine) -> None:
             ("submissions", "project_id"), ("submission_versions", "submission_id"),
             ("gallery_entries", "status"), ("public_tasks", "status"),
             ("audit_log", "teacher_id"),
+            ("template_codes", "teacher_id"), ("template_codes", "course_id"),
         ):
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} ON {table} ({column})"))
         if conn.execute(text("SELECT value FROM settings WHERE key='technical_audit_v1'")).scalar() != "1":
