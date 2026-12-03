@@ -12,68 +12,87 @@
   <button data-tab="keys" class="tab">KI-Zugang</button>
   <button data-tab="audit" class="tab">Protokoll</button>
 </nav>
-<section id="tab-projects" class="tab-panel">
-  <h3>Klassen</h3>
-  <form id="course-create-form" class="filter-bar">
-    <label>Bezeichnung <input name="title" placeholder="z. B. Informatik 7a" required maxlength="120"></label>
-    <label>Schuljahr <input name="school_year" placeholder="2026/27" maxlength="32"></label>
-    <button>Klasse anlegen</button>
-  </form>
-  <div id="courses-list"></div>
-  <h3>Codes erstellen</h3>
-  <form id="project-create-form" class="filter-bar">
-    <label>Projektart <select name="project_type"><option value="student">Schüler-Beispiel</option><option value="teacher">Lehrer-Beispiel</option></select></label>
-    <label>Anzahl <input name="count" type="number" min="1" max="200" value="10" required></label>
-    <label>Klasse <select name="course_id" class="course-picker"></select></label>
-    <label>Projekttitel <input name="title" maxlength="120" placeholder="Optional"></label>
-    <label>Startprojekt <select name="template_project_id" id="starter-project" aria-describedby="starter-hint"><option value="">Leeres Projekt</option></select></label>
-    <label>Zugang <select name="access_mode" aria-describedby="access-mode-hint"><option value="project">Persönlicher Projektcode</option><option value="template_once">Einmaliger Kopiercode</option><option value="moodle_link">Moodle-Link</option></select></label>
-    <div class="code-form-help">
-      <p class="muted" id="starter-hint"><strong>Startprojekt</strong> bestimmt, mit welchem Programm, welchen Medien und zugewiesenen Aufgaben neue Projekte beginnen. Das Original bleibt erhalten.</p>
-      <p class="muted" id="access-mode-hint"></p>
+<div id="tab-projects" class="tab-panel">
+  <section>
+    <div class="section-heading">
+      <h3>Klassen</h3>
     </div>
-    <details><summary>Gültigkeit</summary>
-      <label class="project-access-field">Bearbeitbar bis <input type="datetime-local" name="writable_until"></label>
-      <label class="project-access-field">Tage nach Schreibschutz <input type="number" name="code_readonly_days" min="1" max="36500" value="365"></label>
-      <label>Code gültig bis <input type="datetime-local" name="code_expires_at"></label>
-      <p class="muted" id="code-expiry-hint">Das frühere Ablaufdatum gilt. Ohne Datum bleibt die relative Frist bestehen.</p>
+    <form id="course-create-form" class="form-grid">
+      <label>Bezeichnung <input name="title" placeholder="z. B. Informatik 7a" required maxlength="120"></label>
+      <label>Schuljahr <input name="school_year" placeholder="2026/27" maxlength="32"></label>
+      <button>Klasse anlegen</button>
+    </form>
+    <ul id="courses-list" class="course-list"></ul>
+  </section>
+
+  <section>
+    <div class="section-heading">
+      <h3>Codes erstellen</h3>
+    </div>
+    <form id="project-create-form" class="form-grid">
+      <label>Projektart <select name="project_type"><option value="student">Schüler-Beispiel</option><option value="teacher">Lehrer-Beispiel</option></select></label>
+      <label>Anzahl <input name="count" type="number" min="1" max="200" value="10" required></label>
+      <label>Klasse <select name="course_id" class="course-picker"></select></label>
+      <label>Projekttitel <input name="title" maxlength="120" placeholder="Optional"></label>
+      <label>Startprojekt <select name="template_project_id" id="starter-project" aria-describedby="starter-hint"><option value="">Leeres Projekt</option></select></label>
+      <label>Zugang <select name="access_mode" aria-describedby="access-mode-hint"><option value="project">Persönlicher Projektcode</option><option value="template_once">Einmaliger Kopiercode</option><option value="moodle_link">Moodle-Link</option></select></label>
+      <div class="form-hints">
+        <p class="hint" id="starter-hint">Das Startprojekt liefert Programm, Medien und Aufgaben; das Original bleibt erhalten.</p>
+        <p class="hint" id="access-mode-hint"></p>
+      </div>
+      <details><summary>Gültigkeit</summary>
+        <label class="project-access-field">Bearbeitbar bis <input type="datetime-local" name="writable_until"></label>
+        <label class="project-access-field">Tage nach Schreibschutz <input type="number" name="code_readonly_days" min="1" max="36500" value="365"></label>
+        <label>Code gültig bis <input type="datetime-local" name="code_expires_at"></label>
+        <p class="hint" id="code-expiry-hint">Das frühere Ablaufdatum gilt. Ohne Datum bleibt die relative Frist bestehen.</p>
+      </details>
+      <div class="form-actions">
+        <button>Codes erzeugen</button>
+        <span class="muted">Codes im <a href="/play" target="_blank" rel="noopener">Editor</a> eingeben.</span>
+      </div>
+    </form>
+    <div id="new-codes" class="code-box hidden"></div>
+    <div id="new-code-downloads" class="toolbar" hidden>
+      <a id="download-name-mapping" download>Namenszuordnung als Excel</a>
+      <a id="download-code-cards" download>QR-Zugangskarten als Word-Dokument</a>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-heading">
+      <h3>Projekte</h3>
+      <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
+    </div>
+    <div class="filter-bar">
+      <label>Klasse <select id="project-filter-course" class="course-picker" data-all="true"></select></label>
+      <label>Projektart <select id="project-filter-type"><option value="">Alle</option><option value="teacher">Lehrer-Beispiele</option><option value="student">Schüler-Beispiele</option></select></label>
+      <label>Status <select id="project-filter-state"><option value="">Alle</option><option value="active">Bearbeitbar</option><option value="readonly">Schreibgeschützt</option></select></label>
+      <label class="grow">Suche <input id="project-search" placeholder="Titel, Pseudonym, ID oder Name"></label>
+    </div>
+    <div id="bulk-bar" class="bulk-bar" hidden>
+      <span id="selection-count" role="status"></span>
+      <button id="bulk-lock" type="button" class="secondary" disabled>Schreibschützen</button>
+      <button id="bulk-unlock" type="button" class="secondary" disabled>Freigeben</button>
+      <label>Zielklasse <select id="bulk-course" class="course-picker"></select></label>
+      <button id="bulk-move" type="button" class="secondary" disabled>Zuordnen</button>
+    </div>
+    <div class="table-wrap"><table id="projects-table">
+      <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Speicher</th><th>Status</th><th>Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <details class="panel">
+      <summary>Export und Namenszuordnung</summary>
+      <p><a href="/api/teacher/projects.xlsx">Excel</a> · <a href="/api/teacher/projects.csv">CSV</a></p>
+      <p class="muted">Trage die echten Namen in „Echter Nutzer“ ein und lade die Datei hier zur Zuordnung. Die Namen bleiben in diesem Browser-Tab.</p>
+      <label>Zuordnungsdatei <input type="file" id="namejoin-file" accept=".xlsx,.xls,.csv"></label>
+      <span id="namejoin-status" role="status"></span>
     </details>
-    <button>Codes erzeugen</button>
-  </form>
-  <p class="muted">Projekt- und Kopiercodes im <a href="/play" target="_blank" rel="noopener">Editor</a> eingeben.</p>
-  <div id="new-codes" class="code-box hidden"></div>
-  <div id="new-code-downloads" class="toolbar" hidden>
-    <a id="download-name-mapping" download>Namenszuordnung als Excel</a>
-    <a id="download-code-cards" download>QR-Zugangskarten als Word-Dokument</a>
-  </div>
-  <h3>Projekte</h3>
-  <div class="filter-bar">
-    <label>Klasse <select id="project-filter-course" class="course-picker" data-all="true"></select></label>
-    <label>Projektart <select id="project-filter-type"><option value="">Alle Projektarten</option><option value="teacher">Lehrer-Beispiele</option><option value="student">Schüler-Beispiele</option></select></label>
-    <label>Suche <input id="project-search" placeholder="Titel, Pseudonym, ID oder Name"></label>
-    <label>Status <select id="project-filter-state"><option value="">Alle</option><option value="active">Bearbeitbar</option><option value="readonly">Schreibgeschützt</option></select></label>
-    <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
-  </div>
-  <div class="filter-bar">
-    <span id="selection-count" role="status" hidden></span>
-    <button id="bulk-lock" type="button" class="secondary" disabled>Schreibschützen</button>
-    <button id="bulk-unlock" type="button" class="secondary" disabled>Freigeben</button>
-    <label>Zielklasse <select id="bulk-course" class="course-picker"></select></label>
-    <button id="bulk-move" type="button" class="secondary" disabled>Zuordnen</button>
-  </div>
-  <div class="table-wrap"><table id="projects-table">
-    <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th>Projektart</th><th>Pseudonym</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Klasse</th><th>Speicher</th><th>Status</th><th>Letzter Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
-  </table></div>
-  <details class="panel">
-    <summary>Export und Namenszuordnung</summary>
-    <p><a href="/api/teacher/projects.xlsx">Excel</a> · <a href="/api/teacher/projects.csv">CSV</a></p>
-    <p class="muted">Trage die echten Namen in „Echter Nutzer“ ein und lade die Datei hier zur Zuordnung. Die Namen bleiben in diesem Browser-Tab.</p>
-    <label>Zuordnungsdatei <input type="file" id="namejoin-file" accept=".xlsx,.xls,.csv"></label>
-    <span id="namejoin-status" role="status"></span>
-  </details>
-  <details class="panel"><summary>Kopiercodes und Moodle-Links</summary><div id="template-codes"></div></details>
-  <details class="panel"><summary>Abgabespeicher</summary><p id="archive-policy" class="muted"></p></details>
-</section>
+    <details class="panel"><summary>Kopiercodes und Moodle-Links</summary><div id="template-codes"></div></details>
+    <details class="panel"><summary>Abgabespeicher</summary><p id="archive-policy" class="muted"></p></details>
+  </section>
+</div>
 <section id="tab-tasks" class="tab-panel hidden">
   <h3>Aufgabe erstellen</h3>
   <p class="muted">Eine Aufgabe besteht aus Titel, Beschreibung und Aufgabenteilen. Jedes Teil ist entweder ein <strong>Text</strong> (Information oder Tipp) oder eine <strong>Checkbox</strong> (vom Schüler abhakbare Teilaufgabe). Optional verknüpfst du die Aufgabe mit einem Beispiel-Projekt und einer Klasse.</p>
@@ -88,7 +107,6 @@
       <legend>2 · Aufgabenteile und Tipps</legend>
       <ol id="new-task-items" class="item-list"></ol>
       <button type="button" id="add-task-item" class="secondary">Aufgabenteil hinzufügen</button>
-      <p class="muted">„Information / Tipp“ wird nur angezeigt (z. B. ein Hinweis auf eine Stelle im Beispielcode); „Checkbox“ kann der Schüler abhaken.</p>
     </fieldset>
     <fieldset>
       <legend>3 · Bezug zum Beispiel und Zuweisung</legend>
@@ -97,7 +115,7 @@
       <label><input type="checkbox" name="is_template_for_new_projects"> Neuen Projekten automatisch zuweisen</label>
     </fieldset>
     <button id="task-create-submit">Aufgabe anlegen</button>
-    <p class="muted">Nach dem Anlegen erscheint die Aufgabe unter „Meine Aufgaben“: Dort lassen sich Teile bearbeiten, Projekte zuweisen, Abgaben ansehen und die Aufgabe in der Galerie veröffentlichen (öffentlicher Link <code>/t/&lt;slug&gt;</code>). Das zugehörige Beispiel-Projekt wird über „Freigaben“ öffentlich teilbar (<code>/p/&lt;slug&gt;</code>).</p>
+    <p class="muted">Nach dem Anlegen erscheint die Aufgabe unter „Meine Aufgaben“ — mit Bearbeiten, Zuweisen, Abgaben und Veröffentlichen in der Galerie.</p>
   </form>
   <h3>Meine Aufgaben</h3>
   <label>Klasse <select id="task-filter-course" class="course-picker" data-all="true"></select></label>
@@ -142,11 +160,14 @@
 <section id="tab-keys" class="tab-panel hidden">
   <h3>API-Schlüssel für KI-Werkzeuge</h3>
   <p class="muted">Ein Schlüssel handelt im Namen dieses Lehrerzugangs, aber nur in den ausgewählten Bereichen und nur bis zum Ablaufdatum. Er wird einmalig angezeigt und kann jederzeit widerrufen werden. Passwort, Schlüsselverwaltung und die eigene Datenauskunft bleiben dem angemeldeten Konto vorbehalten. Schlüssel gehören nur in das Werkzeug, für das sie erzeugt wurden — nie in den Browser, in Skripte auf Webseiten oder in geteilte Dateien.</p>
-  <form id="apikey-form" class="filter-bar">
+  <form id="apikey-form" class="form-grid">
     <label>Bezeichnung <input name="name" required maxlength="120" placeholder="z. B. Beispiele 7a"></label>
     <label>Gültig bis <input name="expires_at" type="date" required></label>
-    <fieldset id="apikey-scopes" class="panel"><legend>Rechtebereiche</legend></fieldset>
-    <button>Schlüssel erstellen</button>
+    <div class="scope-block">
+      <p class="scope-title" id="apikey-scopes-label">Rechtebereiche</p>
+      <fieldset id="apikey-scopes" class="scope-grid" aria-labelledby="apikey-scopes-label"></fieldset>
+    </div>
+    <div class="form-actions"><button>Schlüssel erstellen</button></div>
   </form>
   <p class="muted" id="apikey-max-hint" role="status"></p>
   <p id="apikey-result" class="code-box hidden"></p>

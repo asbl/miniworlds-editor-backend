@@ -36,8 +36,13 @@
     });
     $("courses-list").replaceChildren();
     for (const c of courses) {
-      const row = document.createElement("p"); row.append(document.createTextNode([c.title, c.school_year, c.projects + " Projekte"].filter(Boolean).join(" · ") + " "));
-      row.append(button(c.archived ? "Reaktivieren" : "Archivieren", async () => {
+      const row = document.createElement("li"); row.className = "course-row";
+      const info = document.createElement("span");
+      const title = document.createElement("strong"); title.textContent = c.title;
+      const meta = document.createElement("span"); meta.className = "course-meta";
+      meta.textContent = " · " + [c.school_year, c.projects + " Projekte", c.archived ? "archiviert" : ""].filter(Boolean).join(" · ");
+      info.append(title, meta);
+      row.append(info, button(c.archived ? "Reaktivieren" : "Archivieren", async () => {
         if (!c.archived && !confirm("Klasse archivieren? Projekte bleiben lesbar und herunterladbar, Änderungen werden gesperrt.")) return;
         await write("/api/teacher/courses/" + c.id, "PATCH", {archived:!c.archived}); await refresh();
       })); $("courses-list").append(row);
@@ -76,8 +81,11 @@
     const tbody = $("projects-table").querySelector("tbody"); tbody.replaceChildren();
     $("select-all-projects").checked = false;
     for (const p of rows) {
+      const typeLabel = p.project_type === "teacher" ? "Lehrer-Beispiel" : "Schüler-Beispiel";
+      const meta = [typeLabel, p.course_id ? courseName(p.course_id) : "", p.pseudonym ? "Pseudonym " + p.pseudonym : ""].filter(Boolean).join(" · ");
+      const share = p.quota_bytes ? (p.used_bytes / p.quota_bytes) * 100 : 0;
       const row = document.createElement("tr");
-      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td>${esc(p.title)} <small>#${p.id}</small></td><td>${p.project_type === "teacher" ? "Lehrer-Beispiel" : "Schüler-Beispiel"}</td><td>${esc(p.pseudonym || "—")}</td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td>${esc(courseName(p.course_id))}</td><td>${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB</td><td>${p.read_only ? "Nur lesen" : "Bearbeitbar"}</td><td>${esc(fmtDate(p.last_save_at))}</td><td class="project-actions"></td>`;
+      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td class="project-cell"><span class="project-title">${esc(p.title)}</span> <span class="project-id">#${p.id}</span><small class="project-meta">${esc(meta)}</small></td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td class="storage-cell">${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB<span class="meter${share >= 90 ? " is-full" : ""}"><span style="width:${Math.min(100, Math.max(2, share)).toFixed(0)}%"></span></span></td><td><span class="pill ${p.read_only ? "is-readonly" : "is-open"}">${p.read_only ? "Nur lesen" : "Bearbeitbar"}</span></td><td class="date-cell">${esc(fmtDate(p.last_save_at))}</td><td class="project-actions"></td>`;
       row.querySelector(".code-cell").append(button("Code anzeigen", async () => {
         const data = await api(`/api/teacher/projects/${p.id}/code`); p.code = data.code;
         row.querySelector(".code-cell").textContent = data.code;
@@ -85,7 +93,12 @@
         row.querySelector(".local-name").textContent = personName(p);
       }));
       const actions = document.createElement("div"); actions.className="action-items";
-      const menu=document.createElement("details"); menu.className="action-menu"; menu.innerHTML="<summary>Verwalten</summary>"; menu.append(actions);
+      const menu=document.createElement("dialog"); menu.className="panel action-dialog"; menu.setAttribute("aria-label", "Projekt verwalten");
+      const head = document.createElement("div"); head.className="action-head";
+      head.innerHTML = `<h4>${esc(p.title)} <small>#${p.id}</small></h4>`;
+      head.append(button("Schließen", () => menu.close()));
+      menu.append(head, actions);
+      actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); });
       row.querySelector(".local-name").hidden = !localNameCount;
       actions.append(button("Zugang einstellen", async () => editAccess(p)));
       if (p.password_protected) actions.append(button("Passwort zurücksetzen", async () => {
@@ -122,16 +135,17 @@
         if (!confirm("Projekt samt Medien und Abgaben endgültig löschen?")) return;
         await api(`/api/teacher/projects/${p.id}`, {method:"DELETE"}); await refresh();
       }, "danger"));
-      row.querySelector(".project-actions").append(menu);
+      row.querySelector(".project-actions").append(button("Verwalten", () => menu.showModal(), "secondary row-menu"), menu);
       tbody.append(row);
     }
     document.querySelector("[data-local-names]").hidden = !localNameCount;
-    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${localNameCount ? 11 : 10}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
+    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${localNameCount ? 8 : 7}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
     updateSelection();
   }
   function updateSelection() {
     const all=[...document.querySelectorAll(".project-select")], count=all.filter(c=>c.checked).length;
     for (const id of ["bulk-lock","bulk-unlock","bulk-move"]) $(id).disabled=!count;
+    $("bulk-bar").hidden=!count;
     $("selection-count").hidden=!count; $("selection-count").textContent=count+" ausgewählt";
     $("select-all-projects").checked=all.length>0 && count===all.length;
     $("select-all-projects").indeterminate=count>0 && count<all.length;
@@ -539,14 +553,14 @@
     document.querySelectorAll(".project-access-field").forEach(label => label.hidden = template);
     const descriptions = {
       project: teacher
-        ? "Der Projektcode öffnet das Lehrer-Beispiel. Du kannst es später für die Galerie freigeben."
-        : "Jeder Code öffnet direkt ein eigenes Schülerprojekt. Die Projekte werden jetzt angelegt.",
-      template_once: "Jeder Kopiercode erstellt beim ersten Einlösen ein eigenes Projekt mit persönlichem Projektcode. Die Kopie übernimmt die Klasse des Startprojekts.",
-      moodle_link: "Der gemeinsame Link wird in Moodle eingerichtet. Jede Person erhält beim ersten Start eine eigene Kopie in der Klasse des Startprojekts.",
+        ? "Der Projektcode öffnet das Lehrer-Beispiel; später für die Galerie freigebbar."
+        : "Jeder Code öffnet ein eigenes Schülerprojekt.",
+      template_once: "Jeder Kopiercode erzeugt beim ersten Einlösen eine Kopie mit eigenem Projektcode.",
+      moodle_link: "Ein gemeinsamer Link für Moodle; jede Person erhält beim ersten Start eine eigene Kopie.",
     };
     $("access-mode-hint").textContent = descriptions[mode];
     $("code-expiry-hint").textContent = template ? "Das Datum begrenzt die Einlösung des Kopiercodes oder Moodle-Links."
-      : "Bearbeitbar bis bestimmt den Beginn des Schreibschutzes. Für den Code gilt das frühere der beiden Ablaufdaten, sofern beide gesetzt sind.";
+      : "„Bearbeitbar bis“ startet den Schreibschutz; der Code gilt bis zum früheren der beiden Daten.";
   };
   for (const field of ["project_type", "access_mode"]) $("project-create-form").elements.namedItem(field).addEventListener("change", updateCodeMode);
   updateCodeMode();
