@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import sqlite3
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -11,7 +12,7 @@ from sqlalchemy import inspect, text
 
 from app.main import create_app
 from app.migrations import migrate
-from app.models import AuditLog, Project, SubmissionVersion
+from app.models import AuditLog, Project, SubmissionVersion, TemplateCode
 
 from .conftest import auth, create_project, make_teacher, student_token
 from .test_tasks import _add_item, _mk_task
@@ -188,6 +189,65 @@ def test_snapshot_ownership_and_opaque_runner_boundary(client, client2, teacher_
     assert preview.status_code == 200 and "editor-preview" in preview.text
     assert "https://editor.opencoding.de/?embed=1" in preview.text
     assert client2.get(f'/player?teacher={p["id"]}').status_code == 404
+
+
+def test_migration_erlaubt_moodle_link_ohne_startprojekt(app, client, teacher_csrf, settings):
+    """Alte Datenbanken kennen nur Vorlagencodes mit Startprojekt; der Umbau erhält die Codes."""
+    settings.lti_bridge_secret = "bruecke"
+    source = create_project(client, teacher_csrf)[0]
+    link = client.post("/api/teacher/projects", json={
+        "template_project_id": source["id"], "access_mode": "moodle_link",
+    }, headers={"X-CSRF-Token": teacher_csrf}).json()["projects"][0]["code"]
+    from .test_lti_bind import binden
+    gebunden = binden(client, link=link, binding="kind-alt")
+    assert gebunden.status_code == 200, gebunden.text
+    # Alten Stand nachstellen: project_id war Pflicht, teacher_id/course_id gab es nicht.
+    # Fremdschlüssel dabei aus, sonst löscht der Tausch die Moodle-Zuordnungen wie im Betrieb.
+    dbapi = sqlite3.connect(settings.database_url.removeprefix("sqlite:///"), isolation_level=None)
+    try:
+        dbapi.execute("PRAGMA foreign_keys=OFF")
+        dbapi.execute("""CREATE TABLE template_codes_alt (
+            id INTEGER NOT NULL PRIMARY KEY,
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
+            code_hash VARCHAR(64) NOT NULL,
+            code_enc VARCHAR(512) NOT NULL,
+            expires_at DATETIME,
+            used_at DATETIME,
+            reusable BOOLEAN NOT NULL DEFAULT 0)""")
+        dbapi.execute("""INSERT INTO template_codes_alt
+            (id, project_id, workspace_id, code_hash, code_enc, expires_at, used_at, reusable)
+            SELECT id, project_id, workspace_id, code_hash, code_enc, expires_at, used_at, reusable FROM template_codes""")
+        dbapi.execute("DROP TABLE template_codes")
+        dbapi.execute("ALTER TABLE template_codes_alt RENAME TO template_codes")
+        # Überrest eines abgebrochenen Laufs: CREATE TABLE läuft bei SQLite außerhalb der Transaktion.
+        dbapi.execute("CREATE TABLE template_codes_new (id INTEGER)")
+    finally:
+        dbapi.close()
+
+    migrate(app.state.engine)
+    migrate(app.state.engine)  # idempotent
+    columns = {c["name"]: c for c in inspect(app.state.engine).get_columns("template_codes")}
+    assert columns["project_id"]["nullable"]
+    # Ziel-Schema kommt aus dem Modell: Spalten und ON DELETE-Regeln dürfen nicht verloren gehen.
+    foreign_keys = {fk["constrained_columns"][0]: (fk["referred_table"], (fk.get("options") or {}).get("ondelete"))
+                    for fk in inspect(app.state.engine).get_foreign_keys("template_codes")}
+    assert foreign_keys["project_id"] == ("projects", "CASCADE")
+    assert foreign_keys["course_id"] == ("courses", "SET NULL")
+    assert foreign_keys["teacher_id"] == ("users", "CASCADE")
+    assert "template_codes_new" not in inspect(app.state.engine).get_table_names()
+
+    # Der bestehende Link funktioniert weiter und hängt jetzt am Startprojekt seiner Lehrkraft.
+    assert binden(client, link=link, binding="kind-alt").json()["project_id"] == gebunden.json()["project_id"]
+    assert binden(client, link=link, binding="kind-zwei").status_code == 200
+    with app.state.SessionLocal() as db:
+        assert db.query(TemplateCode).one().teacher_id is not None
+
+    # Und ein Link ohne Startprojekt lässt sich auf der migrierten Datenbank anlegen.
+    leer = client.post("/api/teacher/projects", json={"access_mode": "moodle_link"},
+                       headers={"X-CSRF-Token": teacher_csrf})
+    assert leer.status_code == 200, leer.text
+    assert binden(client, link=leer.json()["projects"][0]["code"], binding="kind-neu").status_code == 200
 
 
 def test_migration_removes_old_notes_and_preserves_projects(app, settings):

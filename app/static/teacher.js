@@ -98,7 +98,9 @@
       head.innerHTML = `<h4>${esc(p.title)} <small>#${p.id}</small></h4>`;
       head.append(button("Schließen", () => menu.close()));
       menu.append(head, actions);
-      actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); });
+      // Capture-Phase: das Menü schließt vor der Aktion, sonst läge der Zugangs-Dialog über einem
+      // noch offenen Modal und der Fokus kehrte in den inaktiven Zeilen-Dialog zurück.
+      actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); }, true);
       row.querySelector(".local-name").hidden = !localNameCount;
       actions.append(button("Zugang einstellen", async () => editAccess(p)));
       if (p.password_protected) actions.append(button("Passwort zurücksetzen", async () => {
@@ -219,7 +221,7 @@
     if (!codes.length) box.textContent="Keine Kopiercodes oder Moodle-Links.";
     for(const code of codes) {
       const line=document.createElement("p");
-      line.textContent=`${code.code} · ${code.reusable ? "Moodle-Link" : code.pseudonym || "Kopiercode"} · Startprojekt #${code.project_id} · ${code.used_at ? "Eingelöst" : code.expires_at && new Date(code.expires_at)<new Date() ? "Abgelaufen" : "Verfügbar"}${code.expires_at ? " · gültig bis "+fmtDate(code.expires_at) : ""} `;
+      line.textContent=`${code.code} · ${code.reusable ? "Moodle-Link" : code.pseudonym || "Kopiercode"} · ${code.project_id ? "Startprojekt #" + code.project_id : "Leeres Projekt"} · ${code.used_at ? "Eingelöst" : code.expires_at && new Date(code.expires_at)<new Date() ? "Abgelaufen" : "Verfügbar"}${code.expires_at ? " · gültig bis "+fmtDate(code.expires_at) : ""} `;
       line.append(button("Entfernen",async()=>{await api(`/api/teacher/template-codes/${code.id}`,{method:"DELETE"});await renderTemplateCodes();}));box.append(line);
     }
   }
@@ -542,27 +544,32 @@
     if (teacher) form.access_mode.value = "project";
     form.access_mode.disabled = teacher;
     const mode = form.access_mode.value, template = mode !== "project";
+    // Ein Moodle-Link darf ohne Startprojekt auskommen: Dann beginnt jede Person leer,
+    // und die Klasse der neuen Projekte wird hier gewählt.
+    const emptyLink = mode === "moodle_link" && !form.template_project_id.value;
     form.count.disabled = mode === "moodle_link";
     form.count.closest("label").hidden = form.count.disabled;
-    form.course_id.disabled = teacher || template;
+    form.course_id.disabled = teacher || (template && !emptyLink);
     form.course_id.closest("label").hidden = form.course_id.disabled;
     title.disabled = template;
     title.closest("label").hidden = template;
-    form.template_project_id.required = template;
-    form.template_project_id.options[0].text = template ? "Bitte auswählen" : "Leeres Projekt";
+    form.template_project_id.required = template && !emptyLink;
+    form.template_project_id.options[0].text = template && !emptyLink ? "Bitte auswählen" : "Leeres Projekt";
     document.querySelectorAll(".project-access-field").forEach(label => label.hidden = template);
     const descriptions = {
       project: teacher
         ? "Der Projektcode öffnet das Lehrer-Beispiel; später für die Galerie freigebbar."
         : "Jeder Code öffnet ein eigenes Schülerprojekt.",
       template_once: "Jeder Kopiercode erzeugt beim ersten Einlösen eine Kopie mit eigenem Projektcode.",
-      moodle_link: "Ein gemeinsamer Link für Moodle; jede Person erhält beim ersten Start eine eigene Kopie.",
+      moodle_link: emptyLink
+        ? "Ein gemeinsamer Link für Moodle; jede Person beginnt mit einem leeren Projekt in der gewählten Klasse."
+        : "Ein gemeinsamer Link für Moodle; jede Person erhält beim ersten Start eine eigene Kopie.",
     };
     $("access-mode-hint").textContent = descriptions[mode];
     $("code-expiry-hint").textContent = template ? "Das Datum begrenzt die Einlösung des Kopiercodes oder Moodle-Links."
       : "„Bearbeitbar bis“ startet den Schreibschutz; der Code gilt bis zum früheren der beiden Daten.";
   };
-  for (const field of ["project_type", "access_mode"]) $("project-create-form").elements.namedItem(field).addEventListener("change", updateCodeMode);
+  for (const field of ["project_type", "access_mode", "template_project_id"]) $("project-create-form").elements.namedItem(field).addEventListener("change", updateCodeMode);
   updateCodeMode();
   $("bulk-lock").addEventListener("click",guarded(()=>bulk({read_only:true})));$("bulk-unlock").addEventListener("click",guarded(()=>bulk({read_only:false})));
   $("bulk-move").addEventListener("click",guarded(()=>bulk({course_id:Number($("bulk-course").value)||null})));

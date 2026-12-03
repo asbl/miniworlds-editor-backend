@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..archives import project_snapshot, project_zip, unpack_snapshot
@@ -111,25 +112,33 @@ def utc_date(value):
 def create_projects(body: ProjectCreateIn, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """Erzeugt Projekt-Codes. Klartext-Codes werden nur einmalig zurückgegeben (später: GET /projects/{id}/code)."""
     count = body.count
-    owned_course(db, teacher.id, body.course_id)
+    course = owned_course(db, teacher.id, body.course_id)
     title = body.title.strip() if body.title is not None else None
     if title == "":
         raise HTTPException(422, "Bitte einen Projekttitel eingeben.")
     if body.project_type == "teacher" and (body.course_id is not None or body.access_mode != "project"):
         raise HTTPException(422, "Lehrer-Beispiele werden ohne Klasse mit direktem Projektzugang angelegt.")
     if body.access_mode in ("template_once", "moodle_link"):
-        if body.template_project_id is None:
-            raise HTTPException(422, "Bitte ein Startprojekt auswählen.")
-        source = _owned_project(db, teacher, body.template_project_id)
-        if body.course_id is not None and body.course_id != source.course_id:
-            raise HTTPException(422, "Vorlagencodes verwenden die Klasse des Startprojekts. Bitte diese Klasse auswählen.")
-        # `moodle_link` bleibt wiederverwendbar: der Code liegt im Moodle-Kurs, je Kind entsteht eine eigene Kopie.
         reusable = body.access_mode == "moodle_link"
+        source = None
+        if body.template_project_id is not None:
+            source = _owned_project(db, teacher, body.template_project_id)
+            if body.course_id is not None and body.course_id != source.course_id:
+                raise HTTPException(422, "Vorlagencodes verwenden die Klasse des Startprojekts. Bitte diese Klasse auswählen.")
+        elif not reusable:
+            raise HTTPException(422, "Bitte ein Startprojekt auswählen.")
+        elif course is not None and course.archived:
+            # Sonst entsteht ein Link, den jedes Kind erst beim ersten Start als Fehler sieht.
+            raise HTTPException(409, "In einer archivierten Klasse können keine Links angelegt werden.")
+        # `moodle_link` bleibt wiederverwendbar: der Code liegt im Moodle-Kurs, je Kind entsteht eine eigene Kopie.
+        # Ohne Startprojekt beginnt jede Kopie leer, in der hier gewählten Klasse.
         out = []
         for _ in range(count):
             code = gen_code(16)
             workspace = None if reusable else new_workspace(db, teacher.id, student=True)
-            row = TemplateCode(project_id=source.id, workspace_id=workspace.id if workspace else None,
+            row = TemplateCode(project_id=source.id if source else None, teacher_id=teacher.id,
+                               course_id=None if source else body.course_id,
+                               workspace_id=workspace.id if workspace else None,
                                code_hash=hash_code(code), code_enc=encrypt_code(code, settings.secret_key),
                                expires_at=utc_date(body.code_expires_at), reusable=reusable)
             db.add(row)
@@ -365,9 +374,12 @@ def patch_project(pid: int, body: ProjectPatchIn, teacher: User = Depends(requir
 
 @router.get("/template-codes")
 def template_codes(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
-    rows = db.query(TemplateCode, Workspace.pseudonym).join(Project, Project.id == TemplateCode.project_id).outerjoin(
+    rows = db.query(TemplateCode, Workspace.pseudonym).outerjoin(
+        Project, Project.id == TemplateCode.project_id
+    ).outerjoin(
         Workspace, TemplateCode.workspace_id == Workspace.id
-    ).filter(Project.teacher_id == teacher.id).order_by(TemplateCode.id.desc()).all()
+    ).filter(or_(Project.teacher_id == teacher.id, TemplateCode.teacher_id == teacher.id)
+    ).order_by(TemplateCode.id.desc()).all()
     return {"codes": [{"id": r.id, "project_id": r.project_id, "code": decrypt_code(r.code_enc, settings.secret_key),
                        "used_at": aware(r.used_at), "expires_at": aware(r.expires_at), "reusable": r.reusable,
                        "pseudonym": pseudonym} for r, pseudonym in rows]}
@@ -378,7 +390,13 @@ def revoke_template_code(cid: int, teacher: User = Depends(require_teacher), db:
     row = db.get(TemplateCode, cid)
     if not row:
         raise HTTPException(404, "Code nicht gefunden")
-    _owned_project(db, teacher, row.project_id)
+    if row.teacher_id is not None:
+        if row.teacher_id != teacher.id:
+            raise HTTPException(404, "Code nicht gefunden")
+    elif row.project_id is not None:
+        _owned_project(db, teacher, row.project_id)
+    else:
+        raise HTTPException(404, "Code nicht gefunden")
     db.delete(row)
     db.commit()
     return {"ok": True}

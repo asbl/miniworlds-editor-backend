@@ -139,10 +139,14 @@ class TemplateCode(Base):
 
     Einmalig verfällt der Code beim ersten Einlösen; wiederverwendbare Codes (`reusable`) sind für den
     Moodle-Link gedacht und werden über `/api/play/lti-bind` je Pseudonym genau einmal wirksam.
+    Ein wiederverwendbarer Code darf ohne `project_id` bestehen: Dann beginnt jede Person mit einem
+    leeren Projekt; `teacher_id` und `course_id` halten fest, wem der Link gehört und wohin die Kopien gehen.
     """
     __tablename__ = "template_codes"
     id: Mapped[int] = mapped_column(primary_key=True)
-    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    teacher_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"))
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     code_enc: Mapped[str] = mapped_column(String(512))
