@@ -115,6 +115,7 @@ class Project(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     code_enc: Mapped[str] = mapped_column(String(512))  # Fernet-verschlüsselt, damit Lehrer den Code erneut anzeigen kann
+    code_revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), index=True)
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id", ondelete="SET NULL"), index=True)

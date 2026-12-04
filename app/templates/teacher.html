@@ -58,7 +58,7 @@
     </div>
   </section>
 
-  <section>
+  <section id="project-management">
     <div class="section-heading">
       <h3>Projekte</h3>
       <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
@@ -68,6 +68,7 @@
       <label>Projektart <select id="project-filter-type"><option value="">Alle</option><option value="teacher">Lehrer-Beispiele</option><option value="student">Schüler-Beispiele</option></select></label>
       <label>Status <select id="project-filter-state"><option value="">Alle</option><option value="active">Bearbeitbar</option><option value="readonly">Schreibgeschützt</option></select></label>
       <label class="grow">Suche <input id="project-search" placeholder="Titel, Pseudonym, ID oder Name"></label>
+      <button id="show-student-codes" type="button" class="secondary" aria-pressed="false">Schülercodes anzeigen</button>
     </div>
     <div id="bulk-bar" class="bulk-bar" hidden>
       <span id="selection-count" role="status"></span>
@@ -75,10 +76,15 @@
       <button id="bulk-unlock" type="button" class="secondary" disabled>Freigeben</button>
       <label>Zielklasse <select id="bulk-course" class="course-picker"></select></label>
       <button id="bulk-move" type="button" class="secondary" disabled>Zuordnen</button>
+      <button id="bulk-revoke-codes" type="button" class="danger" disabled>Schülercodes löschen</button>
     </div>
     <div class="table-wrap"><table id="projects-table">
       <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Speicher</th><th>Status</th><th>Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
     </table></div>
+    <details class="panel" id="template-code-panel">
+      <summary>Kopiercodes und Moodle-Links</summary>
+      <div id="template-codes"></div>
+    </details>
   </section>
 
   <section>
@@ -89,7 +95,6 @@
       <label>Zuordnungsdatei <input type="file" id="namejoin-file" accept=".xlsx,.xls,.csv"></label>
       <span id="namejoin-status" role="status"></span>
     </details>
-    <details class="panel"><summary>Kopiercodes und Moodle-Links</summary><div id="template-codes"></div></details>
     <details class="panel"><summary>Abgabespeicher</summary><p id="archive-policy" class="muted"></p></details>
   </section>
 </div>

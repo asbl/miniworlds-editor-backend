@@ -106,6 +106,10 @@ def compute_used_bytes(db: Session, project: Project, stats: dict | None = None)
     return save_size + media_size + _latest_version_sizes(db, [project.id]).get(project.id, 0)
 
 
+def project_access_code(p: Project, settings: Settings) -> str | None:
+    return None if p.code_revoked else decrypt_code(p.code_enc, settings.secret_key)
+
+
 def serialize_project(db: Session, p: Project, settings: Settings | None = None, with_code: bool = False, stats: dict | None = None) -> dict:
     from .projects import read_only_reason, code_expiry
 
@@ -131,13 +135,14 @@ def serialize_project(db: Session, p: Project, settings: Settings | None = None,
         "writable_until": aware(p.writable_until).isoformat() if p.writable_until else None,
         "read_only_at": aware(p.read_only_at).isoformat() if p.read_only_at else None,
         "code_expires_at": aware(p.code_expires_at).isoformat() if p.code_expires_at else None,
+        "code_revoked": p.code_revoked,
         "effective_code_expires_at": expiry.isoformat() if expiry else None,
         "code_readonly_days": p.code_readonly_days,
         "password_protected": bool(workspace and workspace.password_hash),
         "tasks_assigned": stats["tasks"].get(p.id, 0) if stats is not None else db.query(TaskAssignment).filter_by(project_id=p.id).count(),
     }
     if with_code and settings is not None:
-        d["code"] = decrypt_code(p.code_enc, settings.secret_key)
+        d["code"] = project_access_code(p, settings)
     return d
 
 

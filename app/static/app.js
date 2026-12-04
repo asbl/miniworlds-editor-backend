@@ -65,6 +65,7 @@
     settings_changed:"Einstellungen geändert", teacher_disabled:"Lehrerzugang gesperrt", teacher_enabled:"Lehrerzugang entsperrt", teacher_deleted:"Lehrerzugang gelöscht",
     projects_created:"Projekte erstellt", project_updated:"Projekt geändert", projects_bulk_updated:"Projekte geändert", project_deleted:"Projekt gelöscht", project_forked:"Projekt kopiert",
     course_created:"Klasse angelegt", course_archived:"Klasse archiviert", course_reactivated:"Klasse reaktiviert", code_regenerated:"Code erneuert", student_password_reset:"Schülerpasswort entfernt",
+    student_codes_revoked:"Schülercodes gelöscht", template_codes_revoked:"Kopiercodes oder Moodle-Links gelöscht",
     task_created:"Aufgabe erstellt", task_updated:"Aufgabe geändert", task_deleted:"Aufgabe gelöscht", task_assigned:"Aufgabe zugewiesen", task_submitted:"Projekt abgegeben",
     task_published:"Aufgabe veröffentlicht", task_unpublished:"Aufgabe zurückgezogen", public_task_copied:"Aufgabe kopiert", public_task_hidden:"Aufgabe verborgen", public_task_unhidden:"Aufgabe eingeblendet",
     submission_reopened:"Abgabe wieder geöffnet", submission_reviewed:"Abgabestatus geändert", share_requested:"Freigabe beantragt", share_approved:"Veröffentlichung freigegeben", share_rejected:"Freigabe abgelehnt", share_revoked:"Freigabe widerrufen",

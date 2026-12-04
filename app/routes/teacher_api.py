@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_
+from sqlalchemy import and_, case, or_
 from sqlalchemy.orm import Session
 
 from ..archives import project_snapshot, project_zip, unpack_snapshot
@@ -43,6 +43,7 @@ from ..services import (
     decode_answers,
     default_quota,
     delete_project_cascade,
+    project_access_code,
     project_media_dir,
     project_stats,
     quota_cap,
@@ -296,7 +297,7 @@ def project_detail(pid: int, teacher: User = Depends(require_teacher), db: Sessi
 def project_code(pid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     p = _owned_project(db, teacher, pid)
     workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
-    return {"id": p.id, "code": decrypt_code(p.code_enc, settings.secret_key),
+    return {"id": p.id, "code": project_access_code(p, settings),
             "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
 
 
@@ -374,19 +375,21 @@ def patch_project(pid: int, body: ProjectPatchIn, teacher: User = Depends(requir
 
 @router.get("/template-codes")
 def template_codes(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
-    rows = db.query(TemplateCode, Workspace.pseudonym).outerjoin(
+    course_id = case((TemplateCode.project_id.is_not(None), Project.course_id), else_=TemplateCode.course_id)
+    rows = db.query(TemplateCode, Workspace.pseudonym, course_id).outerjoin(
         Project, Project.id == TemplateCode.project_id
     ).outerjoin(
         Workspace, TemplateCode.workspace_id == Workspace.id
-    ).filter(or_(Project.teacher_id == teacher.id, TemplateCode.teacher_id == teacher.id)
+    ).filter(or_(TemplateCode.teacher_id == teacher.id,
+                 and_(TemplateCode.teacher_id.is_(None), Project.teacher_id == teacher.id))
     ).order_by(TemplateCode.id.desc()).all()
     return {"codes": [{"id": r.id, "project_id": r.project_id, "code": decrypt_code(r.code_enc, settings.secret_key),
+                       "course_id": cid,
                        "used_at": aware(r.used_at), "expires_at": aware(r.expires_at), "reusable": r.reusable,
-                       "pseudonym": pseudonym} for r, pseudonym in rows]}
+                       "pseudonym": pseudonym} for r, pseudonym, cid in rows]}
 
 
-@router.delete("/template-codes/{cid}")
-def revoke_template_code(cid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+def _owned_template_code(db: Session, teacher: User, cid: int) -> TemplateCode:
     row = db.get(TemplateCode, cid)
     if not row:
         raise HTTPException(404, "Code nicht gefunden")
@@ -397,7 +400,33 @@ def revoke_template_code(cid: int, teacher: User = Depends(require_teacher), db:
         _owned_project(db, teacher, row.project_id)
     else:
         raise HTTPException(404, "Code nicht gefunden")
-    db.delete(row)
+    return row
+
+
+class CodeSelection(BaseModel):
+    ids: list[int] = Field(min_length=1)
+    course_id: int | None = None
+
+
+@router.delete("/template-codes/bulk")
+def revoke_template_codes(body: CodeSelection, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    rows = [_owned_template_code(db, teacher, cid) for cid in dict.fromkeys(body.ids)]
+    if "course_id" in body.model_fields_set:
+        for row in rows:
+            source = db.get(Project, row.project_id) if row.project_id is not None else None
+            if (source.course_id if source else row.course_id) != body.course_id:
+                raise HTTPException(409, "Die Klassenzuordnung hat sich geändert. Bitte aktualisieren.")
+    for row in rows:
+        db.delete(row)
+    log_audit(db, "teacher", f"user:{teacher.id}", "template_codes_revoked", meta={"codes": [r.id for r in rows]})
+    db.commit()
+    return {"count": len(rows)}
+
+
+@router.delete("/template-codes/{cid}")
+def revoke_template_code(cid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    db.delete(_owned_template_code(db, teacher, cid))
+    log_audit(db, "teacher", f"user:{teacher.id}", "template_codes_revoked", target=f"template-code:{cid}")
     db.commit()
     return {"ok": True}
 
@@ -422,16 +451,41 @@ def regenerate_code(pid: int, teacher: User = Depends(require_teacher), db: Sess
     siblings = db.query(Project).filter_by(workspace_id=p.workspace_id).all() if p.workspace_id else [p]
     code = ""
     for sibling in siblings:
+        if sibling.code_revoked and sibling.id != p.id:
+            continue
         new_code = gen_code(10)
         sibling.code_hash = hash_code(new_code)
         sibling.code_enc = encrypt_code(new_code, settings.secret_key)
         if sibling.id == p.id:
+            sibling.code_revoked = False
             code = new_code
     log_audit(db, "teacher", f"user:{teacher.id}", "code_regenerated", target=f"project:{pid}")
     db.commit()
     workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
     return {"id": p.id, "code": code,
             "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
+
+
+@router.delete("/projects/bulk/code")
+def revoke_student_codes(body: CodeSelection, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    projects = [_owned_project(db, teacher, pid) for pid in dict.fromkeys(body.ids)]
+    if any(p.project_type != "student" for p in projects):
+        raise HTTPException(422, "Bitte nur Schülerprojekte auswählen.")
+    if "course_id" in body.model_fields_set and any(p.course_id != body.course_id for p in projects):
+        raise HTTPException(409, "Die Klassenzuordnung hat sich geändert. Bitte aktualisieren.")
+    revoked = []
+    for p in projects:
+        if p.code_revoked:
+            continue
+        p.code_revoked = True
+        # Der neue Hash entwertet auch Tokens, die mit dem alten Code ausgestellt wurden.
+        p.code_hash = hash_code(gen_code(32))
+        p.code_enc = encrypt_code("", settings.secret_key)
+        revoked.append(p.id)
+    if revoked:
+        log_audit(db, "teacher", f"user:{teacher.id}", "student_codes_revoked", meta={"projects": revoked})
+    db.commit()
+    return {"count": len(revoked)}
 
 
 @router.delete("/projects/{pid}")
@@ -498,7 +552,7 @@ def selected_student_codes(
         ).filter(TemplateCode.id.in_(ids), TemplateCode.reusable.is_(False), Project.teacher_id == teacher.id)
     else:
         rows = db.query(Project.id, Project.code_enc, Workspace.pseudonym).join(Workspace).filter(
-            Project.id.in_(ids), Project.teacher_id == teacher.id, Project.project_type == "student"
+            Project.id.in_(ids), Project.teacher_id == teacher.id, Project.project_type == "student", Project.code_revoked.is_(False)
         )
     by_id = {row_id: (encrypted, pseudonym) for row_id, encrypted, pseudonym in rows if pseudonym}
     if len(by_id) != len(ids):
@@ -532,7 +586,7 @@ def _export_rows(db: Session, teacher: User, settings: Settings) -> list[list]:
         workspace = stats["workspaces"].get(p.workspace_id)
         rows.append(
             [
-                decrypt_code(p.code_enc, settings.secret_key),
+                project_access_code(p, settings),
                 p.id,
                 p.created_at.isoformat() if p.created_at else "",
                 p.quota_bytes,
@@ -767,7 +821,7 @@ def task_submissions(tid: int, teacher: User = Depends(require_teacher), db: Ses
                 "project_title": p.title if p else "",
                 "project_id": a.project_id,
                 "pseudonym": workspace.pseudonym if workspace else None,
-                "code": decrypt_code(p.code_enc, settings.secret_key) if p else None,
+                "code": project_access_code(p, settings) if p else None,
                 "status": sub.status if sub else "open",
                 "submitted_at": sub.submitted_at.isoformat() if sub and sub.submitted_at else None,
                 "done": sub.done if sub else False,

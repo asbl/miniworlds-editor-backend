@@ -18,8 +18,7 @@ from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project, require_admin, require_csrf, require_teacher
 from ..models import GalleryEntry, MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
 from .gallery_api import publish_task_record
-from ..security import decrypt_code
-from ..services import compute_used_bytes, project_media_dir, snapshot_media_dir
+from ..services import compute_used_bytes, project_access_code, project_media_dir, snapshot_media_dir
 from ..yearly import get_setting
 
 router = APIRouter(tags=["share"])
@@ -57,7 +56,7 @@ def _serialize_request(db: Session, sr: ShareRequest, settings: Settings) -> dic
     return {
         "id": sr.id,
         "project_id": sr.project_id,
-        "code": decrypt_code(p.code_enc, settings.secret_key) if p else None,
+        "code": project_access_code(p, settings) if p else None,
         "status": sr.status,
         "slug": sr.slug,
         "declaration_version": sr.declaration_version,
