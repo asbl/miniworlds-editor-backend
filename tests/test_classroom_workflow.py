@@ -124,6 +124,52 @@ def test_bulk_changes_and_courses_respect_teacher_ownership(client, client2, tea
     assert client.get(f'/api/teacher/projects/{own["id"]}').json()["course_id"] == cid
 
 
+def test_delete_selected_student_codes_preserves_projects(client, client2, teacher_csrf):
+    headers = {"X-CSRF-Token": teacher_csrf}
+    cid = course(client, teacher_csrf)
+    first, second = client.post("/api/teacher/projects", json={"count": 2, "course_id": cid}, headers=headers).json()["projects"]
+    outside = create_project(client, teacher_csrf)[0]
+    foreign = create_project(client2, make_teacher(client2, email="foreign@schule.de"))[0]
+    token = auth(student_token(client, first["code"]))
+    assert client.put("/api/play/save", json={"source": "print('saved')", "base_revision": 0}, headers=token).status_code == 200
+    path = "/api/teacher/projects/bulk/code"
+    assert client.request("DELETE", path, json={"ids": [first["id"], foreign["id"]]}, headers=headers).status_code == 404
+    assert client.request("DELETE", path, json={"ids": [first["id"], outside["id"]], "course_id": cid}, headers=headers).status_code == 409
+    assert client.get("/api/play/project", headers=token).status_code == 200
+
+    selection = {"ids": [first["id"], second["id"], first["id"]], "course_id": cid}
+    assert client.request("DELETE", path, json=selection, headers=headers).json() == {"count": 2}
+    assert client.request("DELETE", path, json=selection, headers=headers).json() == {"count": 0}
+    assert client.get("/api/play/project", headers=token).status_code == 401
+    assert client.post("/api/claim", json={"code": second["code"]}).status_code == 401
+    assert client.post("/api/claim", json={"code": outside["code"]}).status_code == 200
+    listed = client.get("/api/teacher/projects", params={"course_id": cid, "with_code": True}).json()["projects"]
+    assert len(listed) == 2 and all(p["code_revoked"] and p["code"] is None for p in listed)
+    assert client.get("/api/teacher/code-downloads.xlsx", params={"id": first["id"]}).status_code == 404
+    pid = first["id"]
+    assert client.get(f"/api/teacher/projects/{pid}").json()["save"]["source"] == "print('saved')"
+    replacement = client.post(f"/api/teacher/projects/{pid}/regenerate-code", headers=headers).json()
+    assert client.post("/api/claim", json={"code": first["code"]}).status_code == 401
+    assert client.post("/api/claim", json={"code": replacement["code"]}).status_code == 200
+
+
+def test_template_codes_use_effective_class_for_bulk_deletion(client, teacher_csrf):
+    headers = {"X-CSRF-Token": teacher_csrf}
+    cid = course(client, teacher_csrf)
+    source = client.post("/api/teacher/projects", json={"course_id": cid}, headers=headers).json()["projects"][0]
+    copy = client.post("/api/teacher/projects", json={"access_mode": "template_once", "template_project_id": source["id"]}, headers=headers).json()["projects"][0]
+    link = client.post("/api/teacher/projects", json={"access_mode": "moodle_link", "course_id": cid}, headers=headers).json()["projects"][0]
+    outside = client.post("/api/teacher/projects", json={"access_mode": "moodle_link"}, headers=headers).json()["projects"][0]
+    path = "/api/teacher/template-codes"
+    classes = {code["id"]: code["course_id"] for code in client.get(path).json()["codes"]}
+    assert classes == {copy["id"]: cid, link["id"]: cid, outside["id"]: None}
+    assert client.request("DELETE", path + "/bulk", json={"ids": [copy["id"], outside["id"]], "course_id": cid}, headers=headers).status_code == 409
+    claimed = client.post("/api/claim", json={"code": copy["code"]}).json()
+    assert client.request("DELETE", path + "/bulk", json={"ids": [copy["id"], link["id"]], "course_id": cid}, headers=headers).json() == {"count": 2}
+    assert [code["id"] for code in client.get(path).json()["codes"]] == [outside["id"]]
+    assert client.get("/api/play/project", headers=auth(claimed["token"])).status_code == 200
+
+
 def test_submission_keeps_code_database_media_and_task_after_edits(client, teacher_csrf):
     th = {"X-CSRF-Token": teacher_csrf}
     p = create_project(client, teacher_csrf)[0]

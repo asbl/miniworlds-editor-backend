@@ -112,6 +112,7 @@ def migrate(engine) -> None:
     additions = {
         "audit_log": {"teacher_id": "INTEGER REFERENCES users(id) ON DELETE CASCADE"},
         "projects": {
+            "code_revoked": "BOOLEAN NOT NULL DEFAULT 0",
             "read_only_at": "DATETIME",
             "writable_until": "DATETIME",
             "code_expires_at": "DATETIME",

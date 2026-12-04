@@ -92,7 +92,7 @@ def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), s
     attempt = db.get(CodeAttempt, ch)
     if attempt and aware(attempt.expires_at) > utcnow() and attempt.failures >= 5:
         raise HTTPException(429, "Zu viele Fehlversuche für diesen Zugang. Bitte fünf Minuten warten.")
-    p = db.query(Project).filter_by(code_hash=ch).first()
+    p = db.query(Project).filter_by(code_hash=ch, code_revoked=False).first()
     personal_code = None
     invite = db.query(TemplateCode).filter_by(code_hash=ch).first() if not p else None
     # Wiederverwendbare Codes gehören zum Moodle-Link und werden nur über `/lti-bind` eingelöst.
