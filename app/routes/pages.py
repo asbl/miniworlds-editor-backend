@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -80,6 +81,63 @@ def teacher_page(request: Request, db: Session = Depends(get_db)):
     if not user or user.role != "teacher":
         return RedirectResponse("/teacher/login", status_code=302)
     return TEMPLATES.TemplateResponse(request, "teacher.html", {"user": user, "page": "teacher"})
+
+
+@router.get("/teacher/konto", response_class=HTMLResponse, include_in_schema=False)
+def teacher_account(request: Request, db: Session = Depends(get_db)):
+    """Kontosachen (Passwort, KI-Schlüssel, Protokoll) getrennt vom Klassenalltag."""
+    user = get_current_user(request, db)
+    if not user or user.role != "teacher":
+        return RedirectResponse("/teacher/login?next=/teacher/konto", status_code=302)
+    return TEMPLATES.TemplateResponse(request, "konto.html", {"user": user, "page": "konto"})
+
+
+@router.get("/teacher/zettel", response_class=HTMLResponse, include_in_schema=False)
+def teacher_sheet(request: Request, course_id: str | None = None, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+    """Druckbarer Klassenzettel: Pseudonym, Code und QR-Code je Schülerprojekt — ohne Namen."""
+    from urllib.parse import quote
+
+    from ..models import Course, Project, Workspace
+    from ..services import project_access_code
+
+    user = get_current_user(request, db)
+    if not user or user.role != "teacher":
+        target = "/teacher/zettel" + (f"?course_id={course_id}" if course_id else "")
+        return RedirectResponse("/teacher/login?next=" + quote(target, safe=""), status_code=302)
+    courses = db.query(Course).filter_by(teacher_id=user.id).order_by(Course.id).all()
+    page = {"page": "zettel", "courses": courses, "chosen": course_id is not None, "heading": "", "cards": []}
+    if course_id is None:
+        return TEMPLATES.TemplateResponse(request, "zettel.html", page)
+    rows = db.query(Project, Workspace).join(Workspace, Workspace.id == Project.workspace_id).filter(
+        Project.teacher_id == user.id, Project.project_type == "student", Project.code_revoked.is_(False)
+    )
+    heading = "Alle Klassen"
+    if course_id == "none":
+        rows = rows.filter(Project.course_id.is_(None))
+        heading = "Ohne Klasse"
+    elif course_id != "all":
+        course = db.get(Course, int(course_id)) if course_id.isdigit() else None
+        if not course or course.teacher_id != user.id:
+            raise HTTPException(404, "Klasse nicht gefunden")
+        rows = rows.filter(Project.course_id == course.id)
+        heading = course.title + (f" · {course.school_year}" if course.school_year else "")
+    from io import BytesIO
+
+    from qrcode import make
+    from qrcode.image.pure import PyPNGImage
+
+    cards = []
+    for project, workspace in rows.order_by(Workspace.pseudonym).limit(200):
+        code = project_access_code(project, settings)
+        if not code or not workspace.pseudonym:
+            continue
+        # Wie auf den Word-Zugangskarten: der QR-Code öffnet die Seite, die den Code zum Kopieren zeigt.
+        url = f"{settings.base_url.rstrip('/')}/play/card#{quote(code, safe='')}"
+        png = BytesIO()
+        make(url, box_size=4, image_factory=PyPNGImage).save(png)
+        cards.append({"code": code, "pseudonym": workspace.pseudonym,
+                      "qr": "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()})
+    return TEMPLATES.TemplateResponse(request, "zettel.html", {**page, "heading": heading, "cards": cards})
 
 
 @router.get("/teacher/offer", response_class=HTMLResponse, include_in_schema=False)

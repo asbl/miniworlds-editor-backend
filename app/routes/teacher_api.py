@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..archives import project_snapshot, project_zip, unpack_snapshot
 from ..code_exports import code_cards_docx, codes_xlsx
+from .. import gitstore
 from ..projects import assign_templates, copy_project_content, new_project, new_workspace, owned_course, set_read_only
 from ..pseudonyms import available_pseudonym
 from ..task_data import checkbox_answers
@@ -299,6 +300,15 @@ def project_code(pid: int, teacher: User = Depends(require_teacher), db: Session
     workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
     return {"id": p.id, "code": project_access_code(p, settings),
             "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None}
+
+
+@router.get("/projects/{pid}/activity")
+def project_activity(pid: int, days: int = Query(default=365, ge=7, le=730),
+                     teacher: User = Depends(require_teacher), db: Session = Depends(get_db),
+                     settings: Settings = Depends(get_settings)):
+    """Arbeitstage eines Projekts: Commits und geänderte Zeilen je Kalendertag."""
+    p = _owned_project(db, teacher, pid)
+    return {"project_id": p.id, "window_days": days, **gitstore.activity(settings, p.id, days)}
 
 
 @router.get("/projects/{pid}/snapshot")

@@ -46,6 +46,29 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.locator('#projects-table tbody tr').nth(1).waitFor();
     const codes=(await page.locator('#new-codes').innerText()).trim().split('\n');assert.equal(codes.length,2);
     const [pseudonym, code] = codes[0].split(' · ');
+    // Aktivitätsanzeige: ein Speichervorgang ist ein Commit und erscheint als Kästchen im Kalender.
+    const student = await post('/api/claim', {code});
+    const play = await (await context.request.get(base + '/api/play/project', {headers:{Authorization:`Bearer ${student.token}`}})).json();
+    const saveResponse = await context.request.put(base + '/api/play/save',
+      {data:{source:"print('hallo')", db:null, base_revision:play.revision}, headers:{Authorization:`Bearer ${student.token}`}});
+    assert.equal(saveResponse.status(), 200, await saveResponse.text());
+    const withCodes = await (await context.request.get(base + '/api/teacher/projects?with_code=true')).json();
+    const owner = withCodes.projects.find(project => project.code === code);
+    assert.ok(owner, 'Projekt zum Code nicht gefunden');
+    const rows = page.locator('#projects-table tbody tr');
+    let ownerRow = null;
+    for (let index = 0; index < await rows.count(); index++) {
+      if ((await rows.nth(index).locator('.project-id').innerText()).trim() === '#' + owner.id) ownerRow = rows.nth(index);
+    }
+    assert.ok(ownerRow, 'Projektzeile für die Aktivitätsanzeige nicht gefunden');
+    await ownerRow.locator('.row-menu').click();
+    await page.locator('dialog.action-dialog[open] button:has-text("Aktivität")').click();
+    await page.locator('.activity-grid').waitFor();
+    assert.equal(await page.locator('.activity-grid .activity-cell').count(), 371);
+    assert.match(await page.locator('.activity-summary').innerText(), /^1 Tag mit Arbeit · 1 Speicherung/);
+    assert.ok(await page.locator('.activity-cell[aria-label]').count() > 0);
+    await page.locator('dialog.activity-dialog').getByRole('button', {name:'Schließen', exact:true}).click();
+    await page.locator('dialog.activity-dialog').waitFor({state:'detached'});
     assert.match(pseudonym, /\d{3}$/);
     const xlsx = await context.request.get(new URL(await page.locator('#download-name-mapping').getAttribute('href'), base).href);
     assert.equal(xlsx.status(), 200);

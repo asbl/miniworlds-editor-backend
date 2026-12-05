@@ -33,6 +33,24 @@ Teachers can download a new batch of personal project codes or single-use copy c
 name-mapping sheet or editable Word access cards. The dashboard reads completed name mappings
 locally in the browser tab. Teacher examples have no class or pupil pseudonym.
 
+The project list is sorted by the last save and shows that time relative (*vor 5 Min.*, *nie
+gespeichert*), with the exact timestamp in the tooltip. *Klassenzettel* opens
+`GET /teacher/zettel?course_id=<id|none|all>`, a printable sheet with pseudonym, access code and QR
+code per pupil project and a blank line for the name, which stays in the browser. Teacher examples
+and deleted pupil codes never appear on it. The dashboard's tabs are addressed by `#` in the URL,
+so reloading and the back button keep the current area.
+
+The project's row menu opens *Aktivität*: a contribution calendar of the last twelve months, one
+field per day, coloured by the saves of that day (the changed source lines appear in the tooltip).
+Its actions are grouped by purpose (*Zugang*, *Verlauf*, *Projekt*, *Öffentlich*), and
+*Projekt löschen* stands alone at the end.
+It reads the server-side git history (`GET /api/teacher/projects/{id}/activity`, API-key scope
+`read`), so days without a commit stay empty and every save is a visible square. `days` counts
+`Europe/Berlin` calendar days including today (7–730, dialog: 371 = the 53 drawn weeks); `tzdata`
+is a dependency because slim images ship no `/usr/share/zoneinfo`, and a missing database falls
+back to MEZ instead of stopping the backend. A failing or timed-out `git log` answers
+`"available": false`, so the dialog can say *not readable* rather than *nothing saved*.
+
 ## Moodle-Link (LTI)
 
 A teacher can create a **reusable** template code (`POST /api/teacher/projects` with
@@ -70,10 +88,13 @@ the backup taken by the rollout still contains them.
 
 ## API keys for AI tools
 
-Teachers create a key in the *KI-Zugang* tab of their dashboard: a label, the scopes it may
+Teachers create a key on the *Konto* page (`/teacher/konto`): a label, the scopes it may
 use, and an expiry date (required, at most `API_KEY_MAX_DAYS`, 90 days by default). The key is
 shown once and can be revoked at any time. Managing keys, changing the password and the own
 data export always stay with the signed-in browser session — a key can never create another key.
+The same page holds the password form and the last 100 audit entries of the account, so the
+classroom dashboard keeps only classes, tasks, shares and the gallery (`teacher.js` and
+`konto.js` are separate scripts).
 
 Scopes: `read` (projects, courses, tasks, submissions, downloads), `codes` (read the pupils'
 access codes in plain text — each code opens one pupil project), `projects` (create, change,

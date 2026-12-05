@@ -9,8 +9,6 @@
   <button data-tab="tasks" class="tab">Aufgaben</button>
   <button data-tab="shares" class="tab">Freigaben</button>
   <button data-tab="gallery" class="tab">Galerie</button>
-  <button data-tab="keys" class="tab">KI-Zugang</button>
-  <button data-tab="audit" class="tab">Protokoll</button>
 </nav>
 <div id="tab-projects" class="tab-panel">
   <section>
@@ -61,7 +59,10 @@
   <section id="project-management">
     <div class="section-heading">
       <h3>Projekte</h3>
-      <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
+      <div class="toolbar">
+        <a id="print-sheet" class="button secondary" href="/teacher/zettel" target="_blank" rel="noopener">Klassenzettel</a>
+        <button id="refresh-projects" type="button" class="secondary">Aktualisieren</button>
+      </div>
     </div>
     <div class="filter-bar">
       <label>Klasse <select id="project-filter-course" class="course-picker" data-all="true"></select></label>
@@ -79,7 +80,7 @@
       <button id="bulk-revoke-codes" type="button" class="danger" disabled>Schülercodes löschen</button>
     </div>
     <div class="table-wrap"><table id="projects-table">
-      <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Speicher</th><th>Status</th><th>Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
+      <thead><tr><th><input id="select-all-projects" type="checkbox" aria-label="Alle sichtbaren Projekte auswählen"></th><th>Projekt</th><th data-local-names hidden>Echter Nutzer</th><th>Code</th><th>Aufgaben</th><th>Speicher</th><th>Status</th><th>Stand</th><th>Aktionen</th></tr></thead><tbody></tbody>
     </table></div>
     <details class="panel" id="template-code-panel">
       <summary>Kopiercodes und Moodle-Links</summary>
@@ -162,27 +163,4 @@
   </div>
   <div id="gallery-entries"></div>
 </section>
-<section id="tab-keys" class="tab-panel hidden">
-  <h3>API-Schlüssel für KI-Werkzeuge</h3>
-  <p class="muted">Ein Schlüssel handelt im Namen dieses Lehrerzugangs, aber nur in den ausgewählten Bereichen und nur bis zum Ablaufdatum. Er wird einmalig angezeigt und kann jederzeit widerrufen werden. Passwort, Schlüsselverwaltung und die eigene Datenauskunft bleiben dem angemeldeten Konto vorbehalten. Schlüssel gehören nur in das Werkzeug, für das sie erzeugt wurden — nie in den Browser, in Skripte auf Webseiten oder in geteilte Dateien.</p>
-  <form id="apikey-form" class="form-grid">
-    <label>Bezeichnung <input name="name" required maxlength="120" placeholder="z. B. Beispiele 7a"></label>
-    <label>Gültig bis <input name="expires_at" type="date" required></label>
-    <div class="scope-block">
-      <p class="scope-title" id="apikey-scopes-label">Rechtebereiche</p>
-      <fieldset id="apikey-scopes" class="scope-grid" aria-labelledby="apikey-scopes-label"></fieldset>
-    </div>
-    <div class="form-actions"><button>Schlüssel erstellen</button></div>
-  </form>
-  <p class="muted" id="apikey-max-hint" role="status"></p>
-  <p id="apikey-result" class="code-box hidden"></p>
-  <h4>Vorhandene Schlüssel</h4>
-  <div id="apikey-list"></div>
-  <details class="panel"><summary>Anfrage eines Werkzeugs</summary>
-    <pre id="apikey-example" class="code-box"></pre>
-    <p class="muted">Erlaubt sind nur die Endpunkte der Bereiche oben; der Schlüssel gilt für genau diesen Lehrerzugang. Ohne Ablaufdatum ist kein Schlüssel möglich.</p>
-  </details>
-</section>
-<section id="tab-audit" class="tab-panel hidden"><h3>Protokoll</h3><ul id="audit-list" class="audit"></ul></section>
-{% include "password_form.html" %}
 {% endblock %}
