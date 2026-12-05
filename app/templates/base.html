@@ -15,6 +15,9 @@
     <a href="/admin" aria-current="page">Verwaltung</a>
     {% else %}
     <a href="/teacher"{% if page == 'teacher' %} aria-current="page"{% endif %}>Lehrerbereich</a>
+    {% if user is defined and user.role == 'teacher' %}
+    <a href="/teacher/konto"{% if page == 'konto' %} aria-current="page"{% endif %}>Konto</a>
+    {% endif %}
     {% endif %}
     <button id="logout-btn" type="button"{% if user is not defined %} hidden{% endif %}>Abmelden</button>
   </nav>

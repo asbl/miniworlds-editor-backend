@@ -2,10 +2,18 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const status = text => { $("dashboard-status").textContent = text; $("dashboard-status").classList.remove("error"); };
+  let statusTimer = 0;
+  const status = (text, isError = false) => {
+    const box = $("dashboard-status");
+    box.textContent = text;
+    box.classList.toggle("error", isError);
+    clearTimeout(statusTimer);
+    // Fehlermeldungen bleiben länger stehen als eine Bestätigung.
+    statusTimer = setTimeout(() => { box.textContent = ""; box.classList.remove("error"); }, isError ? 12000 : 6000);
+  };
   const guarded = fn => async event => {
     event?.preventDefault();
-    try { await fn(event); } catch (error) { status(error.message); $("dashboard-status").classList.add("error"); }
+    try { await fn(event); } catch (error) { status(error.message, true); }
   };
   let courses = [], projects = [], tasks = [], shares = [], myPublic = [], galleryEntries = [], templateCodes = [];
   let shownStudentCodes = null, codeRequest = 0;
@@ -13,6 +21,17 @@
   const nameMap = new Map(), pseudonymNames = new Map(), workspaceNames = new Map();
   let localNameCount = 0;
   const fmtDate = value => value ? new Date(value).toLocaleString("de-DE") : "—";
+  // Im Unterricht zählt „vor 5 Min.“; das genaue Datum steht im Tooltip.
+  const fmtRelative = value => {
+    if (!value) return "nie gespeichert";
+    const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+    if (minutes < 1) return "gerade eben";
+    if (minutes < 60) return "vor " + minutes + " Min.";
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return "vor " + hours + " Std.";
+    const days = Math.round(hours / 24);
+    return days < 8 ? "vor " + days + " Tg." : fmtDate(value);
+  };
   const courseName = id => courses.find(c => c.id === id)?.title || "Ohne Klasse";
   const projectCourse = () => $("project-filter-course").value;
   const matchesCourse = (row, filter) => !filter || row.course_id === (filter === "none" ? null : Number(filter));
@@ -29,6 +48,15 @@
   function button(text, callback, className = "secondary") {
     const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.className = className;
     b.addEventListener("click", guarded(callback)); return b;
+  }
+  // Aktionen nach Aufgabe gruppieren, statt sie als eine Wand gleich aussehender Knöpfe zu zeigen.
+  function actionGroup(title, items) {
+    const group = document.createElement("div");
+    group.className = "action-group";
+    const label = document.createElement("h5");
+    label.className = "action-group-title"; label.textContent = title;
+    group.append(label, ...items);
+    return group;
   }
   function link(text, url) { const a = document.createElement("a"); a.textContent = text; a.href = url; a.target = "_blank"; a.rel = "noopener"; return a; }
   function populateCourses() {
@@ -103,6 +131,10 @@
       (!state || p.read_only === (state === "readonly")) &&
       (!query || [p.id, p.title, p.pseudonym, personName(p)].join(" ").toLowerCase().includes(query))
     );
+    // Zuletzt bearbeitete Projekte zuerst, nie gespeicherte ans Ende.
+    const saved = p => p.last_save_at ? Date.parse(p.last_save_at) : 0;
+    rows.sort((a, b) => saved(b) - saved(a) || b.id - a.id);
+    $("print-sheet").href = "/teacher/zettel?course_id=" + (filter || "all");
     const tbody = $("projects-table").querySelector("tbody"); tbody.replaceChildren();
     $("select-all-projects").checked = false;
     for (const p of rows) {
@@ -110,7 +142,7 @@
       const meta = [typeLabel, p.course_id ? courseName(p.course_id) : "", p.pseudonym ? "Pseudonym " + p.pseudonym : ""].filter(Boolean).join(" · ");
       const share = p.quota_bytes ? (p.used_bytes / p.quota_bytes) * 100 : 0;
       const row = document.createElement("tr");
-      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td class="project-cell"><span class="project-title">${esc(p.title)}</span> <span class="project-id">#${p.id}</span><small class="project-meta">${esc(meta)}</small></td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td class="storage-cell">${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB<span class="meter${share >= 90 ? " is-full" : ""}"><span style="width:${Math.min(100, Math.max(2, share)).toFixed(0)}%"></span></span></td><td><span class="pill ${p.read_only ? "is-readonly" : "is-open"}">${p.read_only ? "Nur lesen" : "Bearbeitbar"}</span></td><td class="date-cell">${esc(fmtDate(p.last_save_at))}</td><td class="project-actions"></td>`;
+      row.innerHTML = `<td><input type="checkbox" class="project-select" value="${p.id}" aria-label="Projekt ${p.id} auswählen"></td><td class="project-cell"><span class="project-title">${esc(p.title)}</span> <span class="project-id">#${p.id}</span><small class="project-meta">${esc(meta)}</small></td><td class="local-name">${esc(personName(p))}</td><td class="code-cell"></td><td class="tasks-cell">${p.tasks_assigned || "—"}</td><td class="storage-cell">${(p.used_bytes/1048576).toFixed(1)} / ${(p.quota_bytes/1048576).toFixed(1)} MB<span class="meter${share >= 90 ? " is-full" : ""}"><span style="width:${Math.min(100, Math.max(2, share)).toFixed(0)}%"></span></span></td><td><span class="pill ${p.read_only ? "is-readonly" : "is-open"}">${p.read_only ? "Nur lesen" : "Bearbeitbar"}</span></td><td class="date-cell"${p.last_save_at ? ` title="${esc(fmtDate(p.last_save_at))}"` : ""}>${esc(fmtRelative(p.last_save_at))}</td><td class="project-actions"></td>`;
       const select = row.querySelector(".project-select");
       select.checked = selected.has(p.id);
       select.dataset.student = String(p.project_type === "student");
@@ -134,16 +166,22 @@
       // noch offenen Modal und der Fokus kehrte in den inaktiven Zeilen-Dialog zurück.
       actions.addEventListener("click", event => { if (event.target.closest("button")) menu.close(); }, true);
       row.querySelector(".local-name").hidden = !localNameCount;
-      actions.append(button("Zugang einstellen", async () => editAccess(p)));
-      if (p.password_protected) actions.append(button("Passwort zurücksetzen", async () => {
+      const approved = shares.find(s => s.project_id === p.id && s.status === "approved");
+
+      const access = [button("Zugang einstellen", async () => editAccess(p)), button(p.code_revoked ? "Neuen Code erstellen" : "Code erneuern", async () => {
+        if (!p.code_revoked && !confirm("Code erneuern? Der alte Code und zugehörige Zugangstokens werden ungültig.")) return;
+        const result = await write(`/api/teacher/projects/${p.id}/regenerate-code`, "POST", {});
+        status("Neuer Code: " + result.code); await refresh();
+      })];
+      if (p.password_protected) access.push(button("Passwort zurücksetzen", async () => {
         if (!confirm("Schülerpasswort entfernen? Bestehende Sitzungen werden abgemeldet. Der Projektcode bleibt erhalten.")) return;
         await api(`/api/teacher/projects/${p.id}/password`, {method:"DELETE"}); await refresh();
       }));
-      row.querySelector(".project-actions").append(link("Ansehen", "/player?teacher=" + p.id), document.createTextNode(" "), link("ZIP", `/api/teacher/projects/${p.id}/download`));
-      const approved = shares.find(s => s.project_id === p.id && s.status === "approved");
-      if (approved?.slug) row.querySelector(".project-actions").append(document.createTextNode(" "), link("Öffentlich", "/p/" + approved.slug));
-      else actions.append(button("Als Beispiel öffentlich teilen", () => publishProject(p)));
-      actions.append(button("Umbenennen", async () => {
+      if (p.project_type === "student" && !p.code_revoked) access.push(button("Schülercode löschen", () => revokeStudentCodes([p.id]), "danger"));
+      actions.append(actionGroup("Zugang", access));
+      actions.append(actionGroup("Verlauf", [button("Aktivität", async () => openActivity(p))]));
+
+      actions.append(actionGroup("Projekt", [button("Umbenennen", async () => {
         const title = prompt("Projekttitel (keine Personennamen):", p.title); if (!title?.trim()) return;
         await write(`/api/teacher/projects/${p.id}`, "PATCH", {title:title.trim()}); await refresh();
       }), button(p.project_type === "teacher" ? "Als Schüler-Beispiel führen" : "Als Lehrer-Beispiel führen", async () => {
@@ -161,20 +199,21 @@
       }), button("Kopie starten", async () => {
         const copy = await write(`/api/teacher/projects/${p.id}/fork`, "POST", {});
         status("Kopie erstellt. Projekt-Code: " + copy.code); await refresh();
-      }), button(p.code_revoked ? "Neuen Code erstellen" : "Code erneuern", async () => {
-        if (!p.code_revoked && !confirm("Code erneuern? Der alte Code und zugehörige Zugangstokens werden ungültig.")) return;
-        const result = await write(`/api/teacher/projects/${p.id}/regenerate-code`, "POST", {});
-        status("Neuer Code: " + result.code); await refresh();
-      }), button("Löschen", async () => {
+      })]));
+
+      row.querySelector(".project-actions").append(link("Ansehen", "/player?teacher=" + p.id), document.createTextNode(" "), link("ZIP", `/api/teacher/projects/${p.id}/download`));
+      if (approved?.slug) row.querySelector(".project-actions").append(document.createTextNode(" "), link("Öffentlich", "/p/" + approved.slug));
+      else actions.append(actionGroup("Öffentlich", [button("Als Beispiel öffentlich teilen", () => publishProject(p))]));
+
+      actions.append(actionGroup("Löschen", [button("Projekt löschen", async () => {
         if (!confirm("Projekt samt Medien und Abgaben endgültig löschen?")) return;
         await api(`/api/teacher/projects/${p.id}`, {method:"DELETE"}); await refresh();
-      }, "danger"));
-      if (p.project_type === "student" && !p.code_revoked) actions.append(button("Schülercode löschen", () => revokeStudentCodes([p.id]), "danger"));
+      }, "danger")]));
       row.querySelector(".project-actions").append(button("Verwalten", () => menu.showModal(), "secondary row-menu"), menu);
       tbody.append(row);
     }
     document.querySelector("[data-local-names]").hidden = !localNameCount;
-    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${localNameCount ? 8 : 7}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
+    if (!rows.length) tbody.innerHTML=`<tr><td class="empty-row" colspan="${localNameCount ? 9 : 8}">${projects.length ? "Keine passenden Projekte." : "Noch keine Projekte."}</td></tr>`;
     $("show-student-codes").disabled = !shownStudentCodes && !rows.some(p => p.project_type === "student" && !p.code_revoked);
     updateSelection();
   }
@@ -250,6 +289,110 @@
       } catch(error) {dialog.querySelector('[role="alert"]').textContent=error.message;}
     });
     document.body.append(dialog);dialog.showModal();
+  }
+  const dayKey = date => {
+    const copy = new Date(date); copy.setMinutes(copy.getMinutes() - copy.getTimezoneOffset());
+    return copy.toISOString().slice(0, 10);
+  };
+  const dayLabel = iso => new Date(iso + "T00:00:00").toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"numeric"});
+  const activityLevel = commits => commits >= 5 ? 4 : commits >= 3 ? 3 : commits === 2 ? 2 : commits === 1 ? 1 : 0;
+  const plural = (count, one, many) => count === 1 ? "1 " + one : count.toLocaleString("de-DE") + " " + many;
+  function activityCalendar(days) {
+    const byDate = new Map(days.map(entry => [entry.date, entry]));
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    // 53 Spalten, Montag zuerst, letzte Spalte ist die laufende Woche.
+    const start = new Date(today); start.setDate(start.getDate() - ((start.getDay() + 6) % 7) - 52 * 7);
+    const grid = document.createElement("div"); grid.className = "activity-grid"; grid.setAttribute("role", "group");
+    const months = []; let monthIndex = -1;
+    for (let index = 0; index < 371; index++) {
+      const date = new Date(start.getTime()); date.setDate(start.getDate() + index);
+      const entry = byDate.get(dayKey(date));
+      // Ein Eintrag gewinnt gegen "Zukunft": sonst verschwände ein Tag, den der Server
+      // in einer anderen Zeitzone schon dem Kalender zugeordnet hat.
+      const future = !entry && date > today;
+      const cell = document.createElement("span");
+      cell.className = "activity-cell" + (future ? " is-empty" : " level-" + activityLevel(entry ? entry.commits : 0));
+      const stamp = date.toLocaleDateString("de-DE", {weekday:"short", day:"2-digit", month:"2-digit", year:"numeric"});
+      if (entry) {
+        const worked = `${entry.commits} Speicherung${entry.commits === 1 ? "" : "en"} · ${entry.added + entry.removed} Zeilen geändert`;
+        cell.title = stamp + " · " + worked;
+        cell.setAttribute("role", "img");
+        cell.setAttribute("aria-label", stamp + ": " + worked);
+      } else if (!future) {
+        cell.title = stamp + " · keine Arbeit";
+        cell.setAttribute("aria-hidden", "true");
+      } else {
+        cell.setAttribute("aria-hidden", "true");
+      }
+      grid.append(cell);
+      if (date.getDay() === 1) {
+        const week = index / 7;
+        if (date.getMonth() !== monthIndex) {
+          const previous = months[months.length - 1];
+          if (previous) previous.span = week - previous.start;
+          // Die Jahreszahl am ersten Label macht die Jahresgrenze im Kalender lesbar.
+          const text = date.toLocaleDateString("de-DE", {month:"short"}) +
+            (months.length ? "" : " " + String(date.getFullYear()).slice(2));
+          months.push({text, start: week, span: 1});
+          monthIndex = date.getMonth();
+        }
+      }
+    }
+    const monthsBox = document.createElement("div"); monthsBox.className = "activity-months";
+    const last = months[months.length - 1];
+    if (last) last.span = 53 - last.start;
+    for (const month of months) {
+      const label = document.createElement("span");
+      label.textContent = month.text;
+      label.style.gridColumn = `${month.start + 1} / span ${Math.max(1, month.span)}`;
+      monthsBox.append(label);
+    }
+    const weekdays = document.createElement("div"); weekdays.className = "activity-weekdays";
+    for (const text of ["Mo", "", "Mi", "", "Fr", "", ""]) {
+      const row = document.createElement("span"); row.textContent = text; weekdays.append(row);
+    }
+    return {monthsBox, weekdays, grid};
+  }
+  async function openActivity(p) {
+    const data = await api(`/api/teacher/projects/${p.id}/activity?days=371`);
+    const dialog = document.createElement("dialog");
+    dialog.className = "panel access-dialog activity-dialog";
+    dialog.setAttribute("aria-labelledby", "activity-title");
+    const head = document.createElement("div"); head.className = "activity-head";
+    head.innerHTML = `<h4 id="activity-title">Aktivität · ${esc(p.title)} <small>#${p.id}</small></h4>`;
+    head.append(button("Schließen", () => dialog.close()));
+    const summary = document.createElement("p"); summary.className = "activity-summary";
+    summary.textContent = data.available === false
+      ? "Der Versionsverlauf ließ sich gerade nicht lesen. Bitte den Dialog später erneut öffnen."
+      : data.commits
+        ? `${plural(data.active_days, "Tag", "Tage")} mit Arbeit · ${plural(data.commits, "Speicherung", "Speicherungen")} · ${plural(data.added + data.removed, "Zeile", "Zeilen")} geändert · zuletzt am ${dayLabel(data.last_date)}`
+        : "In den letzten 12 Monaten wurde an diesem Projekt nichts gespeichert. Für neue Projekte entsteht der Verlauf mit dem ersten Speichern im Editor.";
+    dialog.append(head, summary);
+    let scroller = null;
+    if (data.commits && data.available !== false) {
+      const {monthsBox, weekdays, grid} = activityCalendar(data.days);
+      grid.setAttribute("aria-label", "Arbeitskalender der letzten zwölf Monate");
+      const main = document.createElement("div"); main.className = "activity-main"; main.append(weekdays, grid);
+      const scroll = document.createElement("div"); scroll.className = "activity-scroll"; scroll.append(monthsBox, main);
+      scroller = scroll;
+      const legend = document.createElement("p"); legend.className = "activity-legend";
+      legend.append(document.createTextNode("weniger "));
+      for (let level = 1; level <= 4; level++) {
+        const cell = document.createElement("span"); cell.className = "activity-cell level-" + level; legend.append(cell);
+      }
+      legend.append(document.createTextNode(" mehr"));
+      dialog.append(scroll, legend);
+    }
+    if (data.available !== false) {
+      const note = document.createElement("p"); note.className = "muted";
+      note.textContent = "Jeder Speichervorgang im Editor ist eine Version im Versionsverlauf; die Farbe zeigt die Speicherungen eines Tages.";
+      dialog.append(note);
+    }
+    dialog.addEventListener("cancel", () => dialog.remove());
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog); dialog.showModal();
+    // Auf schmalen Bildschirmen ist die laufende Woche interessanter als der älteste Monat.
+    if (scroller) scroller.scrollLeft = scroller.scrollWidth;
   }
   let declarationText = "";
   async function publishProject(p) {
@@ -430,67 +573,6 @@
       $("share-list").append(card);
     }
   }
-  let apiKeyScopes = null, apiKeyDefaultDate = "";
-  const isoDay = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-  const shiftDay = (value, days) => { const d = new Date(value + "T00:00:00"); d.setDate(d.getDate()+days); return isoDay(d); };
-  const scopeLabel = id => (apiKeyScopes || []).find(s => s.id === id)?.label || id;
-  async function loadKeyScopes() {
-    if (apiKeyScopes) return;
-    const result = await api("/api/teacher/api-keys/scopes");
-    apiKeyScopes = result.scopes;
-    const box = $("apikey-scopes"); box.replaceChildren();
-    for (const scope of result.scopes) {
-      const label = document.createElement("label"), input = document.createElement("input");
-      input.type = "checkbox"; input.value = scope.id;
-      label.append(input, document.createTextNode(" " + scope.label)); box.append(label);
-    }
-    const field = $("apikey-form").expires_at;
-    field.min = result.today; field.max = result.max_date;
-    apiKeyDefaultDate = shiftDay(result.today, Math.min(30, result.max_days));
-    field.value = apiKeyDefaultDate;
-    $("apikey-max-hint").textContent = `Schlüssel sind höchstens ${result.max_days} Tage gültig, längstens bis ${result.max_date}.`;
-    $("apikey-example").textContent = [
-      "POST " + location.origin + "/api/teacher/projects",
-      "Authorization: Bearer " + "<Schlüssel>",
-      "Content-Type: application/json",
-      "",
-      '{"count": 5, "course_id": 1, "access_mode": "project"}',
-      "",
-      "GET  " + location.origin + "/api/teacher/projects   (antwortet mit den eigenen Projekten)",
-    ].join("\n");
-  }
-  async function renderApiKeys() {
-    const {keys} = await api("/api/teacher/api-keys"), box = $("apikey-list");
-    box.replaceChildren();
-    if (!keys.length) { box.textContent = "Noch keine Schlüssel."; return; }
-    for (const k of keys) {
-      const card = document.createElement("article"); card.className = "task-card";
-      const until = k.expires_at ? new Date(k.expires_at) : null;
-      card.innerHTML = `<h4>${esc(k.name)}</h4><p><code>${esc(k.prefix)}…</code> · ${k.expired ? "abgelaufen" : "gültig"} bis ${esc(fmtDate(k.expires_at))}${until && !k.expired ? " (" + Math.max(0, Math.ceil((until-new Date())/86400000)) + " Tage)" : ""} · zuletzt benutzt ${esc(fmtDate(k.last_used_at))}</p><p>${esc(k.scopes.map(scopeLabel).join(" · "))}</p>`;
-      card.append(button("Widerrufen", async () => {
-        if (!confirm("Schlüssel „" + k.name + "“ widerrufen? Er gilt ab sofort nicht mehr.")) return;
-        await api("/api/teacher/api-keys/" + k.id, {method:"DELETE"});
-        status("Schlüssel widerrufen."); await renderApiKeys();
-      }, "danger"));
-      box.append(card);
-    }
-  }
-  $("apikey-form").addEventListener("submit", guarded(async e => {
-    const f = e.target;
-    const scopes = [...$("apikey-scopes").querySelectorAll("input:checked")].map(i => i.value);
-    if (!scopes.length) throw new Error("Bitte mindestens einen Rechtebereich auswählen.");
-    if (!f.expires_at.value) throw new Error("Bitte ein Ablaufdatum wählen.");
-    const result = await write("/api/teacher/api-keys", "POST", {
-      name: f.elements.namedItem("name").value.trim(),
-      scopes,
-      expires_at: new Date(f.expires_at.value + "T23:59:59").toISOString(),
-    });
-    $("apikey-result").textContent = "Schlüssel — jetzt kopieren, er wird nicht erneut angezeigt:\n" + result.token;
-    $("apikey-result").classList.remove("hidden");
-    f.reset(); await loadKeyScopes();
-    f.expires_at.value = apiKeyDefaultDate;
-    await renderApiKeys();
-  }));
   async function loadGallery() {
     const result=await api("/api/teacher/gallery?q="+encodeURIComponent($("gallery-q").value));$("gallery").replaceChildren();
     if (!result.tasks.length) $("gallery").textContent="Keine passenden Aufgaben.";
@@ -560,14 +642,24 @@
       box.append(row);
     }
   }
+  const TABS = [...document.querySelectorAll(".tab")].map(b => b.dataset.tab);
+  const tabFromHash = () => { const name = location.hash.slice(1); return TABS.includes(name) ? name : "projects"; };
+  function activateTab(name) {
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
+  }
+  async function showTab(name) {
+    activateTab(name);
+    if(name==="tasks") await loadGallery();
+    if(name==="gallery") await renderGallery();
+  }
+  // Der Hash ist die Adresse des Tabs: Neuladen, Lesezeichen und Zurück-Button bleiben auf dem Bereich.
   document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",guarded(async()=>{
-    document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x===b));
-    document.querySelectorAll(".tab-panel").forEach(p=>p.classList.toggle("hidden",p.id!=="tab-"+b.dataset.tab));
-    if(b.dataset.tab==="audit") {const result=await api("/api/teacher/audit?limit=100");$("audit-list").replaceChildren(...result.entries.map(e=>{const li=document.createElement("li");li.textContent=fmtDate(e.ts)+" · "+window.miniworldsAuditLabel(e.action)+(e.target ? " · "+e.target : "");return li;}));}
-    if(b.dataset.tab==="tasks") await loadGallery();
-    if(b.dataset.tab==="gallery") await renderGallery();
-    if(b.dataset.tab==="keys") {await loadKeyScopes();await renderApiKeys();}
+    if (location.hash === "#" + b.dataset.tab) await showTab(b.dataset.tab);
+    else location.hash = b.dataset.tab;
   })));
+  window.addEventListener("hashchange", guarded(async()=>{ await showTab(tabFromHash()); }));
+  activateTab(tabFromHash());
   $("course-create-form").addEventListener("submit",guarded(async e=>{await write("/api/teacher/courses","POST",{title:e.target.elements.namedItem("title").value,school_year:e.target.school_year.value});e.target.reset();await refresh();}));
   $("project-create-form").addEventListener("submit",guarded(async e=>{
     const f=e.target;
@@ -723,5 +815,5 @@
     });
     f.reset(); status(`„${result.entry.title}“ zur Galerie hinzugefügt (${result.entry.slug}).`); await refresh();
   }));
-  guarded(async()=>{const session=await api("/api/auth/session");sessionStorage.setItem("csrf",session.csrf);await refresh();})();
+  guarded(async()=>{const session=await api("/api/auth/session");sessionStorage.setItem("csrf",session.csrf);await refresh();await showTab(tabFromHash());})();
 })();

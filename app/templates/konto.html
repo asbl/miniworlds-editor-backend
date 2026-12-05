@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Konto{% endblock %}
+{% block content %}
+<h2>Konto</h2>
+<p id="dashboard-status" role="status" aria-live="polite"></p>
+{% include "password_form.html" %}
+
+<section>
+  <h3>KI-Zugang</h3>
+  <p class="muted">Ein Schlüssel handelt im Namen dieses Lehrerzugangs, aber nur in den ausgewählten Bereichen und nur bis zum Ablaufdatum. Er wird einmalig angezeigt und kann jederzeit widerrufen werden. Passwort, Schlüsselverwaltung und die eigene Datenauskunft bleiben dem angemeldeten Konto vorbehalten. Schlüssel gehören nur in das Werkzeug, für das sie erzeugt wurden — nie in den Browser, in Skripte auf Webseiten oder in geteilte Dateien.</p>
+  <form id="apikey-form" class="form-grid">
+    <label>Bezeichnung <input name="name" required maxlength="120" placeholder="z. B. Beispiele 7a"></label>
+    <label>Gültig bis <input name="expires_at" type="date" required></label>
+    <div class="scope-block">
+      <p class="scope-title" id="apikey-scopes-label">Rechtebereiche</p>
+      <fieldset id="apikey-scopes" class="scope-grid" aria-labelledby="apikey-scopes-label"></fieldset>
+    </div>
+    <div class="form-actions"><button>Schlüssel erstellen</button></div>
+  </form>
+  <p class="muted" id="apikey-max-hint" role="status"></p>
+  <p id="apikey-result" class="code-box hidden"></p>
+  <h4>Vorhandene Schlüssel</h4>
+  <div id="apikey-list"></div>
+  <details class="panel"><summary>Anfrage eines Werkzeugs</summary>
+    <pre id="apikey-example" class="code-box"></pre>
+    <p class="muted">Erlaubt sind nur die Endpunkte der Bereiche oben; der Schlüssel gilt für genau diesen Lehrerzugang. Ohne Ablaufdatum ist kein Schlüssel möglich.</p>
+  </details>
+</section>
+
+<section>
+  <h3>Protokoll</h3>
+  <p class="muted">Die letzten 100 Aktionen dieses Zugangs, neueste zuerst.</p>
+  <ul id="audit-list" class="audit"></ul>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/konto.js" defer></script>{% endblock %}

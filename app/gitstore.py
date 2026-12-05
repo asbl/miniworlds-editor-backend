@@ -17,13 +17,24 @@ import shutil
 import subprocess
 import tempfile
 import fcntl
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import Settings
 
 AUTHOR = "miniworlds server"
 EMAIL = "server@miniworlds.local"
+
+# Ein Tag in der Aktivitätsanzeige beginnt in der Schul-Zeitzone, nicht in der
+# Server-Zeitzone: ein Commit um 00:30 Ortszeit gehört zum neuen Tag. Fehlt die
+# Zeitzonendatenbank (schlankes Image ohne tzdata), bleibt die Anzeige mit
+# MEZ lauffähig, statt den Start des ganzen Backends zu verhindern.
+try:
+    ACTIVITY_TZ = ZoneInfo("Europe/Berlin")
+except ZoneInfoNotFoundError:  # nur bei kaputter Installation
+    ACTIVITY_TZ = timezone(timedelta(hours=1))
 
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
 
@@ -232,6 +243,63 @@ def history(settings: Settings, project_id: int, limit: int = 50) -> list[dict]:
         if len(parts) == 4:
             commits.append({"hash": parts[0], "short": parts[1], "date": parts[2], "message": parts[3]})
     return commits
+
+
+def activity(settings: Settings, project_id: int, days: int = 365) -> dict:
+    """Commits je Kalendertag für die Aktivitätsanzeige („wann und wie viel gearbeitet").
+
+    Ein Speichervorgang ist ein Commit. ``added``/``removed`` zählen die geänderten
+    Quellzeilen; Bilder und ``save.db`` sind binär und bleiben außen vor. Tage ohne
+    Commit fehlen in der Liste, damit die Antwort klein bleibt.
+    """
+    entries: dict[str, dict] = {}
+    available = True
+    repo = repo_dir(settings, project_id)
+    if (repo / ".git").exists():
+        # ``days`` zählt Berliner Kalendertage einschließlich heute; ein reines
+        # Sekundenfenster würde am Rand einen halben Tag mitzählen.
+        first_day = datetime.now(ACTIVITY_TZ).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+        since = int(first_day.timestamp())
+        # Die Grafik ist Beiwerk zum Projekt: ein Fehler beim Lesen macht sie leer,
+        # aber nicht stillschweigend zu "nichts gespeichert" (siehe ``available``).
+        try:
+            # ``--since-as-filter`` filtert, ohne den Durchlauf abzubrechen. ``--since``
+            # stoppt beim ersten älteren Commit und zählt deshalb zu wenig, sobald die
+            # Commit-Daten nicht streng absteigend sind (zurückdatierte Stände, Uhrsprung).
+            result = _git(repo, "log", f"--since-as-filter=@{since}", "--pretty=format:%x01%ct", "--numstat")
+            if result.returncode != 0:
+                # Ältere git-Versionen kennen die Option nicht: den ganzen Verlauf lesen
+                # und das Fenster unten selbst anwenden.
+                result = _git(repo, "log", "--pretty=format:%x01%ct", "--numstat")
+        except GitError:
+            result = None  # fehlendes git, Zeitüberschreitung, abgebrochener Aufruf
+        available = result is not None and result.returncode == 0
+        if available:
+            current = None
+            for line in _out(result).splitlines():
+                if line.startswith("\x01"):
+                    stamp = line[1:].strip()
+                    current = None
+                    if stamp.isdigit() and int(stamp) >= since:
+                        date = datetime.fromtimestamp(int(stamp), ACTIVITY_TZ).date().isoformat()
+                        current = entries.setdefault(date, {"date": date, "commits": 0, "added": 0, "removed": 0})
+                        current["commits"] += 1
+                elif current is not None:
+                    parts = line.split("\t")
+                    if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+                        current["added"] += int(parts[0])
+                        current["removed"] += int(parts[1])
+    daily = [entries[date] for date in sorted(entries)]
+    return {
+        "available": available,
+        "days": daily,
+        "commits": sum(day["commits"] for day in daily),
+        "active_days": len(daily),
+        "added": sum(day["added"] for day in daily),
+        "removed": sum(day["removed"] for day in daily),
+        "first_date": daily[0]["date"] if daily else None,
+        "last_date": daily[-1]["date"] if daily else None,
+    }
 
 
 def _check_commit(commit: str) -> str:

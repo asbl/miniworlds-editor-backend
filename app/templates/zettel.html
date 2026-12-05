@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Klassenzettel{% endblock %}
+{% block content %}
+{% if not chosen %}
+<section class="auth-panel">
+  <h2>Klassenzettel</h2>
+  <p class="muted">Für welche Klasse soll der Zettel gelten?</p>
+  <ul class="sheet-picker">
+    <li><a href="/teacher/zettel?course_id=all">Alle Klassen</a></li>
+    {% for c in courses %}
+    <li><a href="/teacher/zettel?course_id={{ c.id }}">{{ c.title }}{% if c.school_year %} · {{ c.school_year }}{% endif %}</a></li>
+    {% endfor %}
+    <li><a href="/teacher/zettel?course_id=none">Ohne Klasse</a></li>
+  </ul>
+  <p class="muted"><a href="/teacher">Zurück zum Lehrerbereich</a></p>
+</section>
+{% else %}
+<h2>Klassenzettel</h2>
+<div class="toolbar">
+  <strong>{{ heading }}</strong>
+  <span class="muted">{{ cards|length }} Zugänge</span>
+</div>
+<p>Code im Editor eingeben oder QR-Code scannen.</p>
+<div class="toolbar no-print">
+  <button type="button" id="print-sheet">Drucken</button>
+  <a class="button secondary" href="/teacher">Zurück zum Lehrerbereich</a>
+  <span class="muted">Namen trägst du von Hand ein — sie bleiben in deinem Browser.</span>
+</div>
+{% if cards %}
+<div class="sheet-grid">
+  {% for card in cards %}
+  <div class="sheet-card">
+    <img src="{{ card.qr }}" alt="QR-Code für {{ card.pseudonym }}" width="64" height="64">
+    <div>
+      <div>{{ card.pseudonym }}</div>
+      <div class="sheet-card-code">{{ card.code }}</div>
+      <div class="sheet-card-name">Name</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">Keine Schülerprojekte in dieser Auswahl.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="/static/zettel.js" defer></script>{% endblock %}
