@@ -130,6 +130,18 @@ def test_backup_lock_blocks_writes_but_allows_reads(client, teacher_csrf, settin
     assert not worker.is_alive() and result == [200]
 
 
+def test_a_hanging_lock_answers_503_instead_of_blocking_forever(client, teacher_csrf, settings):
+    from app.locking import storage_lock
+    settings.lock_timeout_seconds = 0.3
+    with storage_lock(settings, exclusive=True):
+        response = client.post("/api/teacher/projects", json={"count": 1}, headers={"X-CSRF-Token": teacher_csrf})
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "5"
+        # Lesen bleibt während einer Sicherung möglich.
+        assert client.get("/healthz").status_code == 200
+    assert client.post("/api/teacher/projects", json={"count": 1}, headers={"X-CSRF-Token": teacher_csrf}).status_code == 200
+
+
 def test_legacy_audit_is_pseudonymized_and_scoped(client, teacher_csrf, app):
     from sqlalchemy import text
     from app.migrations import migrate

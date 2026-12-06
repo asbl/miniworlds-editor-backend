@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -63,16 +64,47 @@ def locked_project(function):
     return run
 
 
-def history_bytes(settings: Settings, project_id: int) -> int:
-    directory = repo_dir(settings, project_id) / ".git"
+def _walk_bytes(directory: Path) -> int:
+    """Notnagel ohne GNU du: Summe der Dateigrößen eines Verzeichnisses."""
     total = 0
-    for path in directory.rglob("*"):
+    stack = [directory]
+    while stack:
         try:
-            if path.is_file():
-                total += path.stat().st_size
-        except FileNotFoundError:
-            pass  # eine parallele git gc kann lose Objekte gerade ersetzen
+            entries = list(os.scandir(stack.pop()))
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # eine parallele git gc kann lose Objekte gerade ersetzen
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except FileNotFoundError:
+                continue
     return total
+
+
+def history_bytes(settings: Settings, project_id: int) -> int:
+    """Verbrauch des Versionsverlaufs in Bytes (Dateigröße, wie in der Anzeige).
+
+    Die Prüfung läuft bei jedem Speichervorgang mit. ``du`` zählt das Verzeichnis in
+    einem Durchlauf aus, statt jede Datei einzeln zu prüfen; der Python-Walk bleibt
+    als Notnagel, weil macOS kein ``--apparent-size`` kennt.
+    """
+    directory = repo_dir(settings, project_id) / ".git"
+    if not directory.is_dir():
+        return 0
+    try:
+        result = subprocess.run(
+            ["du", "--apparent-size", "--summarize", "--bytes", str(directory)],
+            capture_output=True,
+            timeout=30,
+        )
+        if result.returncode == 0:
+            return int(result.stdout.split()[0])
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return _walk_bytes(directory)
 
 
 def history_paused(settings: Settings, project_id: int) -> bool:

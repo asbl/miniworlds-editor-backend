@@ -12,7 +12,12 @@ from collections import defaultdict, deque
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 
-_ph = PasswordHasher()
+# Argon2id: 19 MiB je Prüfung statt 64 MiB bei derselben Laufzeit (t=4 statt t=3).
+# Entscheidend, weil eine Klasse gleichzeitig ihr Klassenzugangspasswort einlöst:
+# 30 Prüfungen belegen so rund 0,6 GB statt 1,9 GB. Hashes mit den alten Parametern
+# prüfen weiterhin (die Werte stehen im Hash) und werden beim nächsten Erfolg ersetzt.
+PASSWORD_HASH_PARAMS = {"memory_cost": 19456, "time_cost": 4, "parallelism": 1}
+_ph = PasswordHasher(**PASSWORD_HASH_PARAMS)
 
 # Alphabet ohne verwechselbare Zeichen (0/O, 1/I/L)
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -25,6 +30,14 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, pw_hash: str) -> bool:
     try:
         return _ph.verify(pw_hash, password)
+    except Exception:
+        return False
+
+
+def password_needs_rehash(pw_hash: str) -> bool:
+    """Ältere Hashes auf die aktuellen Parameter heben, sobald das Passwort stimmt."""
+    try:
+        return _ph.check_needs_rehash(pw_hash)
     except Exception:
         return False
 

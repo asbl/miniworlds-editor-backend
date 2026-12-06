@@ -17,15 +17,22 @@ from .db import Base, make_engine, make_session_factory
 from .models import Project, User
 from .migrations import migrate
 from .maintenance import run_maintenance
-from .locking import async_write_lock, storage_lock
+from .locking import LockTimeout, async_write_lock, storage_lock
 from .services import cleanup_orphan_snapshots
 from .request_limits import buffer_request
 from .routes import admin_api, api_key_api, auth_api, gallery_api, gallery_entries_api, offer_api, pages, play_api, player_api, share_api, teacher_api
 from .security import RateLimiter, decrypt_code, encryption_key_check, hash_password
+from .static_assets import static_version
 from .yearly import get_setting, set_setting
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
+
+
+def lock_busy_response(error: LockTimeout):
+    """Die Sperre war zu lange belegt: wiederholbar abweisen statt hängen."""
+    from starlette.responses import JSONResponse
+    return JSONResponse({"detail": str(error)}, status_code=503, headers={"Retry-After": "5"})
 
 
 def init_settings(db, settings: Settings) -> None:
@@ -123,6 +130,11 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
                     await task
 
     app = FastAPI(title="miniworlds backend", lifespan=lifespan)
+
+    @app.exception_handler(LockTimeout)
+    async def _lock_timeout(request: Request, error: LockTimeout):
+        return lock_busy_response(error)
+
     app.state.settings = settings
     app.state.SessionLocal = SessionLocal
     app.state.engine = engine
@@ -167,8 +179,11 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
                     request.url.path.startswith(("/api/teacher/", "/api/admin/"))
                     or request.url.path in {"/api/claim", "/api/play/password", "/api/play/lti-bind"}
                 ) and not _is_gallery_import(request.url.path, request.method)
-                async with async_write_lock(state.settings, exclusive=exclusive):
-                    response = await call_next(request)
+                try:
+                    async with async_write_lock(state.settings, exclusive=exclusive):
+                        response = await call_next(request)
+                except LockTimeout as error:
+                    response = lock_busy_response(error)
         elif response is None:
             response = await call_next(request)
         from urllib.parse import urlsplit
@@ -190,6 +205,12 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
             response.headers["Cache-Control"] = "public, max-age=60"
         elif path == "/gallery":
             response.headers["Cache-Control"] = "public, max-age=60"
+        elif path.startswith("/static/"):
+            # JS und CSS hängen mit gebauter Revision an der URL (siehe static_assets):
+            # dann darf der Browser sie behalten, statt sie bei jedem Seitenaufbau zu prüfen.
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable" if static_version() else "no-cache"
+            )
         else:
             response.headers["Cache-Control"] = "no-store" if path.startswith(("/api/", "/teacher", "/play", "/admin")) else "no-cache"
         if state.settings.cookie_secure:

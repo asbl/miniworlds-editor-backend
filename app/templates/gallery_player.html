@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · miniworlds{% endblock %}
-{% block scripts %}<script src="/static/preview.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('/static/preview.js') }}" defer></script>{% endblock %}
 {% block content %}
 <div class="gallery-player-header">
   <div>

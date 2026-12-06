@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Lehrerbereich{% endblock %}
-{% block scripts %}<script src="/static/vendor/xlsx.full.min.js"></script><script src="/static/teacher.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('/static/vendor/xlsx.full.min.js') }}"></script><script src="{{ static('/static/teacher.js') }}" defer></script>{% endblock %}
 {% block content %}
 <h2>Klassen und Projekte</h2>
 <p id="dashboard-status" role="status" aria-live="polite"></p>

@@ -23,6 +23,7 @@ class Settings:
     retention_delete_months: int = 36
     audit_retention_days: int = 30
     history_max_bytes: int = 100 * 1024 * 1024
+    lock_timeout_seconds: float = 30.0  # so lange darf eine Anfrage auf eine Sperre warten
     submission_max_versions: int = 10
     submission_max_bytes: int = 100 * 1024 * 1024
     max_request_bytes: int = 64 * 1024 * 1024
@@ -85,6 +86,8 @@ class Settings:
         for name in ("audit_retention_days", "history_max_bytes", "submission_max_versions", "submission_max_bytes", "max_request_bytes"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} muss größer als null sein.")
+        if self.lock_timeout_seconds <= 0:
+            raise ValueError("LOCK_TIMEOUT_SECONDS muss größer als null sein.")
         if self.history_max_bytes < 64 * 1024:
             raise ValueError("HISTORY_MAX_BYTES muss mindestens 65536 Bytes betragen (Git-Verwaltungsdaten).")
 
@@ -110,6 +113,7 @@ def load_settings() -> Settings:
         retention_delete_months=int(os.environ.get("RETENTION_DELETE_MONTHS", "36")),
         audit_retention_days=int(os.environ.get("AUDIT_RETENTION_DAYS", "30")),
         history_max_bytes=int(os.environ.get("HISTORY_MAX_BYTES", str(100 * 1024 * 1024))),
+        lock_timeout_seconds=float(os.environ.get("LOCK_TIMEOUT_SECONDS", "30")),
         submission_max_versions=int(os.environ.get("SUBMISSION_MAX_VERSIONS", "10")),
         submission_max_bytes=int(os.environ.get("SUBMISSION_MAX_BYTES", str(100 * 1024 * 1024))),
         max_request_bytes=int(os.environ.get("MAX_REQUEST_BYTES", str(64 * 1024 * 1024))),

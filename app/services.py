@@ -156,13 +156,15 @@ def latest_version(db: Session, submission: Submission) -> SubmissionVersion | N
     )
 
 
+def answers_from_version(version: SubmissionVersion | None) -> dict:
+    """Antworten aus einer bereits geladenen Version (Listen laden sie gebündelt)."""
+    return checkbox_answers(json.loads(version.payload)) if version else {}
+
+
 def decode_answers(db: Session, submission: Submission | None) -> dict:
     if not submission:
         return {}
-    v = latest_version(db, submission)
-    if not v:
-        return {}
-    return checkbox_answers(json.loads(v.payload))
+    return answers_from_version(latest_version(db, submission))
 
 
 def default_quota(db: Session, settings: Settings) -> int:

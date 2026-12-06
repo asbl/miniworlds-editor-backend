@@ -19,11 +19,13 @@ from ..deps import get_db, get_settings, get_student_project, require_admin, req
 from ..models import GalleryEntry, MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
 from .gallery_api import publish_task_record
 from ..services import compute_used_bytes, project_access_code, project_media_dir, snapshot_media_dir
+from ..static_assets import static_url
 from ..yearly import get_setting
 
 router = APIRouter(tags=["share"])
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+TEMPLATES.env.globals["static"] = static_url
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
 

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}miniworlds Galerie{% endblock %}
-{% block scripts %}<script src="/static/gallery.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('/static/gallery.js') }}" defer></script>{% endblock %}
 {% block content %}
 <h1>Galerie</h1>
 <p class="muted">Beispiele aus der Community und aus GitHub — starten, im Editor bearbeiten oder ansehen.</p>
