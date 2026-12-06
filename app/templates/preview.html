@@ -6,4 +6,4 @@
 <section id="preview-task"></section>
 <iframe id="editor-preview" title="Projekt im miniworlds-Editor" data-endpoint="{{ endpoint }}" src="{{ editor_url }}" allow="fullscreen" referrerpolicy="no-referrer"></iframe>
 {% endblock %}
-{% block scripts %}<script src="/static/preview.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('/static/preview.js') }}" defer></script>{% endblock %}

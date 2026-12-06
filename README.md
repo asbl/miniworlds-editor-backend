@@ -215,17 +215,29 @@ Processing sketches import the matching image from `covers/`.
 
 Die komplette Backend-Datenbank ist eine einzelne dateibasierte SQLite-Datenbank
 (`DATABASE_URL`, in Produktion `sqlite:////data/app.db`); Medien und Git-Verläufe
-liegen daneben im Dateisystem. SQLite läuft im WAL-Modus mit `busy_timeout`, damit
-lesende Werkzeug-Abfragen und schreibende Schüler-Saves einander nicht blockieren.
+liegen daneben im Dateisystem. SQLite läuft im WAL-Modus mit `busy_timeout` und
+`synchronous=NORMAL` — ein fsync beim Checkpoint statt bei jedem Commit; ein
+Prozessabsturz bleibt damit konsistent, nur ein Stromausfall kann den letzten
+Commit kosten, und der aktuelle Stand liegt zusätzlich im Git-Verlauf des Projekts.
+Der Verbindungspool ist für eine Klasse ausgelegt (10 + 20), weil eine Anfrage ihre
+Verbindung auch während des Git-Commits hält.
 Die Hot-Path-Fremdschlüssel sind indiziert — auch in bestehenden Datenbanken über
-die idempotenten Migrationen. Teacher-Listen laden Statistiken gebündelt statt mit
-einer Query je Abgabe.
+die idempotenten Migrationen. Teacher-Listen, Klassenlisten und der Projektabruf
+des Editors laden Projekte, Arbeitsbereiche, Abgaben und Versionen gebündelt statt
+mit einer Query je Zeile.
 
 Der globale Exklusiv-Lock bleibt Sicherungen, Wartung und klassenweiten Aktionen
 vorbehalten. GitHub-Imports laufen unter einem eigenen Import-Lock (nur unter
 shared Lock), und die Sicherung kopiert unter dem Lock nur Datenbank und Dateien;
 Hashing, ZIP und Wiederherstellungsprüfung folgen danach. Uploads laufen im
-Threadpool und blockieren den Eventloop nicht.
+Threadpool und blockieren den Eventloop nicht. Eine Anfrage, die auf eine Sperre
+wartet, wartet höchstens `LOCK_TIMEOUT_SECONDS` (30 s) und antwortet danach mit
+`503` und `Retry-After: 5` statt zu hängen; lesende Anfragen bleiben frei.
+
+JS und CSS ändern sich nur mit einem Deployment. Das HTML verlinkt sie deshalb mit
+der gebauten Revision (`BACKEND_REVISION`) als `?v=…`, und die Dateien dürfen ein
+Jahr lang als `immutable` im Browser bleiben. Ohne Revision (lokale Entwicklung)
+bleibt es beim bisherigen `no-cache`.
 
 ## Compatibility and updates
 

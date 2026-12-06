@@ -78,3 +78,22 @@ def test_stored_git_remote_tokens_are_removed_on_upgrade(app, settings):
         conn.execute(text("CREATE TABLE project_remotes (project_id INTEGER PRIMARY KEY, token_enc VARCHAR)"))
     upgraded = create_app(settings, enable_yearly_task=False)
     assert "project_remotes" not in inspect(upgraded.state.engine).get_table_names()
+
+
+def test_old_password_hashes_are_upgraded_on_login(client, teacher_csrf, app):
+    """Hashes mit den früheren 64-MiB-Parametern prüfen weiter und werden ersetzt."""
+    from argon2 import PasswordHasher
+
+    from app.models import User
+
+    legacy = PasswordHasher(memory_cost=65536, time_cost=3, parallelism=4).hash("altes-passwort")
+    with app.state.SessionLocal() as db:
+        user = db.query(User).filter_by(email=TEACHER).one()
+        user.pw_hash = legacy
+        db.commit()
+    assert _teacher_login(client, "altes-passwort").status_code == 200
+    with app.state.SessionLocal() as db:
+        stored = db.query(User).filter_by(email=TEACHER).one().pw_hash
+    assert "m=19456" in stored and "t=4" in stored
+    assert _teacher_login(client, "altes-passwort").status_code == 200
+    assert _teacher_login(client, "lehrerpw123").status_code == 401

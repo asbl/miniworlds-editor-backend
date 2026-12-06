@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Beispiel aus dem Editor · miniworlds{% endblock %}
-{% block scripts %}<script src="/static/offer.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('/static/offer.js') }}" defer></script>{% endblock %}
 {% block content %}
 <script type="application/json" id="offer-origins">{{ editor_origins | tojson }}</script>
 <section class="auth-panel" style="width:min(100%,720px)">

@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.services import compute_used_bytes
 
-from .conftest import create_project
+from .conftest import auth, create_project, student_token
 
 
 @contextmanager
@@ -210,3 +210,101 @@ def test_upload_endpoints_run_outside_the_event_loop():
 
     assert not inspect.iscoroutinefunction(upload_media)
     assert not inspect.iscoroutinefunction(upload_cover)
+
+
+def test_sqlite_synchronous_is_normal_and_the_pool_is_sized_for_a_class(app):
+    with app.state.engine.connect() as conn:
+        # NORMAL: ein fsync beim Checkpoint statt bei jedem Commit (WAL bleibt crash-sicher).
+        assert conn.exec_driver_sql("PRAGMA synchronous").scalar() == 1
+    assert app.state.engine.pool.size() == 10
+    assert app.state.engine.pool._max_overflow == 20
+
+
+def _template_task(client, csrf):
+    response = client.post("/api/teacher/tasks", json={
+        "title": "Klassenaufgabe", "is_template_for_new_projects": True,
+    }, headers={"X-CSRF-Token": csrf})
+    assert response.status_code == 200, response.text
+    return response.json()["task"]["id"]
+
+
+def test_class_list_query_count_is_independent_of_pupil_count(client, teacher_csrf, app):
+    tid = _template_task(client, teacher_csrf)
+    create_project(client, teacher_csrf, count=2)
+    with _select_counter(app.state.engine) as few:
+        assert len(client.get(f"/api/teacher/tasks/{tid}/submissions").json()["submissions"]) == 2
+    create_project(client, teacher_csrf, count=10)
+    with _select_counter(app.state.engine) as many:
+        rows = client.get(f"/api/teacher/tasks/{tid}/submissions").json()["submissions"]
+    assert len(rows) == 12
+    assert all(row["pseudonym"] and row["code"] for row in rows)
+    # Projekte, Arbeitsbereiche, Abgaben und Versionen: je eine Abfrage für alle.
+    assert many["selects"] - few["selects"] <= 1
+
+
+def test_project_open_query_count_is_independent_of_task_count(client, teacher_csrf, app):
+    project = create_project(client, teacher_csrf)[0]
+    token = student_token(client, project["code"])
+    for _ in range(2):
+        tid = _template_task(client, teacher_csrf)
+        client.post(f"/api/teacher/tasks/{tid}/assign", json={"project_ids": [project["id"]]},
+                    headers={"X-CSRF-Token": teacher_csrf})
+    with _select_counter(app.state.engine) as few:
+        assert len(client.get("/api/play/project", headers=auth(token)).json()["tasks"]) == 2
+    for _ in range(6):
+        tid = _template_task(client, teacher_csrf)
+        client.post(f"/api/teacher/tasks/{tid}/assign", json={"project_ids": [project["id"]]},
+                    headers={"X-CSRF-Token": teacher_csrf})
+    with _select_counter(app.state.engine) as many:
+        assert len(client.get("/api/play/project", headers=auth(token)).json()["tasks"]) == 8
+    assert many["selects"] - few["selects"] <= 1
+
+
+def test_static_assets_are_immutable_only_with_a_build_revision(client, monkeypatch):
+    from app.static_assets import static_version
+
+    monkeypatch.delenv("BACKEND_REVISION", raising=False)
+    assert static_version() == ""
+    assert client.get("/static/style.css").headers["Cache-Control"] == "no-cache"
+    assert "/static/style.css" in client.get("/play/card").text
+
+    monkeypatch.setenv("BACKEND_REVISION", "abc1234")
+    response = client.get("/static/style.css")
+    assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    assert "?v=abc1234" in client.get("/play/card").text
+
+    # Die Entwicklungskennung ist keine Revision und darf nicht lange cachen.
+    monkeypatch.setenv("BACKEND_REVISION", "development")
+    assert client.get("/static/style.css").headers["Cache-Control"] == "no-cache"
+
+
+def test_history_bytes_matches_a_plain_directory_walk(client, teacher_csrf, settings):
+    import pytest
+
+    from app import gitstore
+
+    if not gitstore.git_available():
+        pytest.skip("git ist nicht installiert")
+    project = create_project(client, teacher_csrf)[0]
+    assert gitstore.commit_save(settings, project["id"], "print(1)\n" * 200, None, "Speichern")
+    directory = gitstore.repo_dir(settings, project["id"]) / ".git"
+    assert gitstore.history_bytes(settings, project["id"]) == gitstore._walk_bytes(directory)
+
+
+def test_history_bytes_falls_back_when_du_is_missing(client, teacher_csrf, settings, monkeypatch):
+    import pytest
+
+    from app import gitstore
+
+    if not gitstore.git_available():
+        pytest.skip("git ist nicht installiert")
+    project = create_project(client, teacher_csrf)[0]
+    assert gitstore.commit_save(settings, project["id"], "print(1)\n" * 200, None, "Speichern")
+    directory = gitstore.repo_dir(settings, project["id"]) / ".git"
+    expected = gitstore._walk_bytes(directory)
+
+    def without_du(*args, **kwargs):
+        raise FileNotFoundError("du fehlt")
+
+    monkeypatch.setattr(gitstore.subprocess, "run", without_du)
+    assert gitstore.history_bytes(settings, project["id"]) == expected

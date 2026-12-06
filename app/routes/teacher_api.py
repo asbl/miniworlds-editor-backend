@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, case, or_
+from sqlalchemy import and_, case, func, or_, tuple_
 from sqlalchemy.orm import Session
 
 from ..archives import project_snapshot, project_zip, unpack_snapshot
@@ -40,6 +40,7 @@ from ..models import (
 from ..security import decrypt_code, encrypt_code, gen_code, hash_code
 from ..storage import storage_policy
 from ..services import (
+    answers_from_version,
     compute_used_bytes,
     decode_answers,
     default_quota,
@@ -818,11 +819,23 @@ def assign_task(tid: int, body: AssignIn, teacher: User = Depends(require_teache
 @router.get("/tasks/{tid}/submissions")
 def task_submissions(tid: int, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     t = _owned_task(db, teacher, tid)
+    # Eine Klassenliste: Projekte, Arbeitsbereiche, Abgaben und Versionen kommen in
+    # je einer Abfrage statt in drei Abfragen je Schüler.
+    assignments = db.query(TaskAssignment).filter_by(task_id=t.id).order_by(TaskAssignment.id).all()
+    projects = {p.id: p for p in db.query(Project).filter(
+        Project.id.in_([a.project_id for a in assignments])).all()} if assignments else {}
+    workspace_ids = [p.workspace_id for p in projects.values() if p.workspace_id and p.project_type == "student"]
+    workspaces = {w.id: w for w in db.query(Workspace).filter(Workspace.id.in_(workspace_ids)).all()} if workspace_ids else {}
+    submissions = {s.assignment_id: s for s in db.query(Submission).filter(
+        Submission.assignment_id.in_([a.id for a in assignments])).all()} if assignments else {}
+    current = [(s.id, s.current_version) for s in submissions.values() if s.current_version]
+    versions = {(v.submission_id, v.version): v for v in db.query(SubmissionVersion).filter(
+        tuple_(SubmissionVersion.submission_id, SubmissionVersion.version).in_(current)).all()} if current else {}
     out = []
-    for a in db.query(TaskAssignment).filter_by(task_id=t.id).order_by(TaskAssignment.id).all():
-        p = db.get(Project, a.project_id)
-        workspace = db.get(Workspace, p.workspace_id) if p and p.workspace_id and p.project_type == "student" else None
-        sub = db.query(Submission).filter_by(assignment_id=a.id).first()
+    for a in assignments:
+        p = projects.get(a.project_id)
+        workspace = workspaces.get(p.workspace_id) if p and p.project_type == "student" else None
+        sub = submissions.get(a.id)
         out.append(
             {
                 "assignment_id": a.id,
@@ -836,7 +849,7 @@ def task_submissions(tid: int, teacher: User = Depends(require_teacher), db: Ses
                 "submitted_at": sub.submitted_at.isoformat() if sub and sub.submitted_at else None,
                 "done": sub.done if sub else False,
                 "version": sub.current_version if sub else 0,
-                "answers": decode_answers(db, sub),
+                "answers": answers_from_version(versions.get((sub.id, sub.current_version)) if sub else None),
             }
         )
     return {"task_id": tid, "submissions": out}
@@ -903,6 +916,29 @@ def patch_submission(sid: int, body: SubmissionPatchIn, teacher: User = Depends(
 def export_own_data(teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     """DSGVO-Selbstauskunft: alle eigenen Daten als JSON (keine Schüler-Namen — die existieren serverseitig nicht)."""
     projects = db.query(Project).filter_by(teacher_id=teacher.id).all()
+    stats = project_stats(db, projects)
+    media_by_project: dict[int, list[dict]] = {}
+    ids = [p.id for p in projects]
+    for start in range(0, len(ids), 500):
+        media_rows = (
+            db.query(MediaAsset.project_id, MediaAsset.id, MediaAsset.orig_name, MediaAsset.mime,
+                     MediaAsset.size_bytes, MediaAsset.license, MediaAsset.source)
+            .filter(MediaAsset.project_id.in_(ids[start:start + 500]))
+            .order_by(MediaAsset.id)
+            .all()
+        )
+        for project_id, media_id, orig_name, mime, size_bytes, license, source in media_rows:
+            media_by_project.setdefault(project_id, []).append(
+                {"id": media_id, "orig_name": orig_name, "mime": mime, "size_bytes": size_bytes,
+                 "license": license, "source": source}
+            )
+    tasks = db.query(Task).filter_by(teacher_id=teacher.id).order_by(Task.id).all()
+    item_counts = dict(
+        db.query(TaskItem.task_id, func.count())
+        .filter(TaskItem.task_id.in_([t.id for t in tasks]))
+        .group_by(TaskItem.task_id)
+        .all()
+    ) if tasks else {}
     return {
         "user": {"id": teacher.id, "email": teacher.email, "school": teacher.school, "role": teacher.role, "created_at": teacher.created_at.isoformat()},
         "projects": [
@@ -911,20 +947,17 @@ def export_own_data(teacher: User = Depends(require_teacher), db: Session = Depe
                 "created_at": p.created_at.isoformat(),
                 "last_save_at": p.last_save_at.isoformat() if p.last_save_at else None,
                 "quota_bytes": p.quota_bytes,
-                "used_bytes": compute_used_bytes(db, p),
+                "used_bytes": compute_used_bytes(db, p, stats),
                 "read_only": p.read_only,
-                "save_size_bytes": (db.get(Save, p.id).size_bytes if db.get(Save, p.id) else 0),
-                "media": [
-                    {"id": m.id, "orig_name": m.orig_name, "mime": m.mime, "size_bytes": m.size_bytes, "license": m.license, "source": m.source}
-                    for m in db.query(MediaAsset).filter_by(project_id=p.id).all()
-                ],
-                "tasks_assigned": db.query(TaskAssignment).filter_by(project_id=p.id).count(),
+                "save_size_bytes": stats["saves"].get(p.id, 0),
+                "media": media_by_project.get(p.id, []),
+                "tasks_assigned": stats["tasks"].get(p.id, 0),
             }
             for p in projects
         ],
         "tasks": [
-            {"id": t.id, "title": t.title, "created_at": t.created_at.isoformat(), "items": len(t.items)}
-            for t in db.query(Task).filter_by(teacher_id=teacher.id).all()
+            {"id": t.id, "title": t.title, "created_at": t.created_at.isoformat(), "items": item_counts.get(t.id, 0)}
+            for t in tasks
         ],
     }
 

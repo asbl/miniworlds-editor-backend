@@ -9,9 +9,15 @@ class Base(DeclarativeBase):
 
 
 def make_engine(database_url: str) -> Engine:
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    engine = create_engine(database_url, connect_args=connect_args)
-    if database_url.startswith("sqlite"):
+    sqlite = database_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if sqlite else {}
+    options = {}
+    if sqlite and ":memory:" not in database_url and database_url not in {"sqlite://", "sqlite:///"}:
+        # Eine Klasse speichert gleichzeitig, und eine Anfrage hält ihre Verbindung
+        # auch während des git-Commits. Der Standard-Pool (5 + 10) läuft dabei voll.
+        options.update(pool_size=10, max_overflow=20, pool_timeout=30)
+    engine = create_engine(database_url, connect_args=connect_args, **options)
+    if sqlite:
 
         @event.listens_for(engine, "connect")
         def _sqlite_pragmas(dbapi_conn, _record):  # noqa: ANN001
@@ -24,6 +30,11 @@ def make_engine(database_url: str) -> Engine:
                 # mehreren Uvicorn-Workern und den lesenden API-Keys wichtig.
                 # Bei :memory: bleibt der Modus "memory" — harmlos.
                 cur.execute("PRAGMA journal_mode=WAL")
+                # NORMAL: fsync nur beim Checkpoint statt bei jedem Commit. Mit WAL
+                # bleibt die Datenbank bei einem Absturz des Prozesses konsistent;
+                # verloren gehen kann nur der letzte Commit bei Stromausfall — und
+                # der aktuelle Stand liegt zusätzlich im git-Verlauf des Projekts.
+                cur.execute("PRAGMA synchronous=NORMAL")
             finally:
                 cur.close()
 

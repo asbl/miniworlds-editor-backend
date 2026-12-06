@@ -18,6 +18,7 @@ from ..security import (
     hash_password,
     hash_token,
     new_session_token,
+    password_needs_rehash,
     verify_password,
 )
 
@@ -81,6 +82,8 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         raise HTTPException(401, "Ungültige Zugangsdaten")
     rl.forgive(f"login-ip:{ip}")
     rl.forgive(f"login-acct:{email}")
+    if password_needs_rehash(user.pw_hash):
+        user.pw_hash = hash_password(body.password)
     log_audit(db, user.role, f"user:{user.id}", "login", target=user.role)
     return _issue_session(response, db, settings, user)
 

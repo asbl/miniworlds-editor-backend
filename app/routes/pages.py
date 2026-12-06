@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session
 
 from ..deps import get_current_user, get_db, get_settings
 from ..config import Settings
+from ..static_assets import static_url
 from ..models import PublicTask
 
 router = APIRouter(tags=["pages"])
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+TEMPLATES.env.globals["static"] = static_url
 
 
 @router.get("/", include_in_schema=False)

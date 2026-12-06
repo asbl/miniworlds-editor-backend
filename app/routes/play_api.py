@@ -10,8 +10,8 @@ import re
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import update
-from sqlalchemy.orm import Session
+from sqlalchemy import tuple_, update
+from sqlalchemy.orm import Session, selectinload
 
 from .. import gitstore
 from ..archives import media_name, pack_snapshot, project_snapshot, project_zip, unpack_snapshot
@@ -20,11 +20,12 @@ from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project
 from ..models import ExternalBinding, MediaAsset, Project, Save, ShareRequest, Submission, SubmissionVersion, Task, TaskAssignment, TemplateCode, Workspace, CodeAttempt, aware, utcnow
-from ..security import external_key, hash_code, make_student_token, hash_password, verify_password, verify_lti_assertion
+from ..security import external_key, hash_code, make_student_token, hash_password, password_needs_rehash, verify_password, verify_lti_assertion
 from ..storage import limit_submissions, storage_policy
 from ..editor_files import save_payload
 from ..services import (
     ALLOWED_MEDIA,
+    answers_from_version,
     LICENSE_CHOICES,
     MAX_MEDIA_FILE_BYTES,
     check_media_head,
@@ -120,6 +121,9 @@ def claim_code(body: ClaimIn, request: Request, db: Session = Depends(get_db), s
         db.commit()
         raise HTTPException(401, "Code oder Passwort ungültig, oder Zugang abgelaufen.")
     require_active_code(db, p)
+    if workspace and workspace.password_hash and password_needs_rehash(workspace.password_hash):
+        workspace.password_hash = hash_password(body.password)
+        db.commit()
     if attempt:
         db.delete(attempt)
         db.commit()
@@ -176,19 +180,28 @@ def bind_lti(body: LtiBindIn, request: Request, db: Session = Depends(get_db), s
 @router.get("/play/project")
 def get_project(p: Project = Depends(get_student_project), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
     save = db.get(Save, p.id)
+    assignments = db.query(TaskAssignment).filter_by(project_id=p.id).order_by(TaskAssignment.id).all()
+    # Der Editor ruft diesen Endpunkt bei jedem Öffnen auf: Aufgaben, Abgaben und
+    # Versionen kommen deshalb in je einer Abfrage statt in drei je Aufgabe.
+    tasks_by_id = {t.id: t for t in db.query(Task).options(selectinload(Task.items)).filter(
+        Task.id.in_([a.task_id for a in assignments])).all()} if assignments else {}
+    submissions = {s.assignment_id: s for s in db.query(Submission).filter(
+        Submission.assignment_id.in_([a.id for a in assignments])).all()} if assignments else {}
+    current = [(s.id, s.current_version) for s in submissions.values() if s.current_version]
+    versions = {(v.submission_id, v.version): v for v in db.query(SubmissionVersion).filter(
+        tuple_(SubmissionVersion.submission_id, SubmissionVersion.version).in_(current)).all()} if current else {}
     tasks = []
-    for a in db.query(TaskAssignment).filter_by(project_id=p.id).order_by(TaskAssignment.id).all():
-        t = db.get(Task, a.task_id)
+    for a in assignments:
+        t = tasks_by_id.get(a.task_id)
         if not t:
             continue
-        sub = db.query(Submission).filter_by(assignment_id=a.id).first()
+        sub = submissions.get(a.id)
+        version = versions.get((sub.id, sub.current_version)) if sub else None
         definition = {"title": t.title, "description": t.description,
                       "items": [{"id": i.id, "kind": i.kind, "prompt": i.prompt, "position": i.position}
                                 for i in sorted(t.items, key=lambda i: i.position)]}
-        if sub and sub.status == "submitted":
-            version = db.query(SubmissionVersion).filter_by(submission_id=sub.id, version=sub.current_version).first()
-            if version and version.project_snapshot:
-                definition = unpack_snapshot(version.project_snapshot)["task"]
+        if sub and sub.status == "submitted" and version and version.project_snapshot:
+            definition = unpack_snapshot(version.project_snapshot)["task"]
         tasks.append(
             {
                 "assignment_id": a.id,
@@ -199,12 +212,13 @@ def get_project(p: Project = Depends(get_student_project), db: Session = Depends
                 "version": sub.current_version if sub else 0,
                 "submitted_at": sub.submitted_at.isoformat() if sub and sub.submitted_at else None,
                 "items": definition["items"],
-                "answers": decode_answers(db, sub),
+                "answers": answers_from_version(version),
             }
         )
     sr = db.query(ShareRequest).filter_by(project_id=p.id).order_by(ShareRequest.id.desc()).first()
     media = db.query(MediaAsset).filter_by(project_id=p.id).order_by(MediaAsset.id).all()
     workspace = db.get(Workspace, p.workspace_id) if p.workspace_id else None
+    read_only = read_only_reason(db, p)
     return {
         "project_id": p.id,
         "title": p.title,
@@ -212,8 +226,8 @@ def get_project(p: Project = Depends(get_student_project), db: Session = Depends
         "workspace_id": p.workspace_id,
         "pseudonym": workspace.pseudonym if workspace and p.project_type == "student" else None,
         "course_id": p.course_id,
-        "read_only": bool(read_only_reason(db, p)),
-        "read_only_reason": read_only_reason(db, p),
+        "read_only": bool(read_only),
+        "read_only_reason": read_only,
         "quota_bytes": p.quota_bytes,
         "used_bytes": compute_used_bytes(db, p),
         "storage_policy": storage_policy(settings),
