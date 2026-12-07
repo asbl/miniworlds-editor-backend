@@ -2,17 +2,13 @@
    und schickt das Angebot (Projekt + Aufgabe) an POST /api/teacher/offers. */
 (() => {
   "use strict";
+  const ui = window.miniworldsUI;
   const $ = id => document.getElementById(id);
-  const origins = JSON.parse($("offer-origins").textContent || "[]");
-  let csrf = null, savePayload = null;
+  let origins = [];
+  try { origins = JSON.parse($("offer-origins").textContent || "[]"); } catch (_) { /* Keine erlaubten Origins. */ }
+  let savePayload = null;
 
-  async function api(path, options = {}) {
-    const response = await fetch(path, {...options, credentials:"same-origin", cache:"no-store",
-      headers:{"Content-Type":"application/json", "X-CSRF-Token":csrf || "", ...(options.headers || {})}});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Fehler (" + response.status + ").");
-    return body;
-  }
+  const api = (path, options = {}) => ui.request(path, options);
 
   function showLinks(data) {
     const box = $("offer-result"); box.hidden = false; box.replaceChildren();
@@ -23,7 +19,13 @@
       else { const c = document.createElement("code"); c.textContent = text; p.append(c); }
       p.append(document.createTextNode(" "));
       const b = document.createElement("button"); b.type = "button"; b.className = "secondary"; b.textContent = "Kopieren";
-      b.addEventListener("click", async () => { await navigator.clipboard.writeText(isLink ? location.origin + text : text); });
+      b.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(isLink ? location.origin + text : text);
+          b.textContent = "Kopiert";
+          setTimeout(() => { b.textContent = "Kopieren"; }, 2000);
+        } catch (_) { $("offer-error").textContent = "Kopieren ist in diesem Browser nicht erlaubt."; }
+      });
       p.append(b); box.append(p);
     };
     line("Projekt-Code:", data.code, false);
@@ -102,7 +104,7 @@
       const res = await fetch("/api/auth/session", {credentials:"same-origin", cache:"no-store"});
       if (!res.ok) { $("offer-login").hidden = false; $("offer-status").textContent = "Nicht angemeldet."; return; }
       const session = await res.json();
-      csrf = session.csrf;
+      sessionStorage.setItem("csrf", session.csrf);
       if (!window.opener) {
         $("offer-status").textContent = "Dieses Fenster wurde direkt geöffnet — bitte im Editor über das Projekt-Menü „Als Beispiel in die Galerie stellen“ öffnen.";
         return;
