@@ -150,6 +150,38 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.goto(base + '/play/card#' + code);
     assert.equal(await page.locator('#card-code').inputValue(), code);
     assert.equal(new URL(page.url()).hash, '');
+
+    // Nachladen lässt sich per Tastatur bedienen. Fehlgeschlagene Filter zeigen keine alten Treffer.
+    let searchFailed = true;
+    await page.route(/\/api\/gallery\?/, async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('q') && searchFailed) {
+        await route.fulfill({status:503});
+        return;
+      }
+      const next = params.get('offset') === '1';
+      const title = next ? 'Zweites Beispiel' : 'Erstes Beispiel';
+      await route.fulfill({json:{
+        total:params.get('q') ? 0 : 2,
+        categories:[],
+        entries:params.get('q') ? [] : [{title, slug:next ? 'zweites' : 'erstes', tags:[]}],
+      }});
+    });
+    await page.goto(base + '/gallery');
+    await page.getByRole('heading', {name:'Erstes Beispiel'}).waitFor();
+    const more = page.getByRole('button', {name:'Mehr laden'});
+    await more.focus();
+    await page.keyboard.press('Enter');
+    const next = page.getByRole('heading', {name:'Zweites Beispiel'});
+    await next.waitFor();
+    assert.equal(await next.evaluate(element => document.activeElement === element), true);
+    await page.getByRole('searchbox', {name:'Suche'}).fill('Neue Suche');
+    await page.getByText('Die Galerie konnte nicht geladen werden.').waitFor();
+    assert.equal(await page.locator('.gallery-card').count(), 0);
+    searchFailed = false;
+    await page.getByRole('button', {name:'Erneut versuchen'}).click();
+    await page.getByText('Keine Beispiele gefunden.').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('q'), 'Neue Suche');
     assert.deepEqual(errors, []);
     console.log('PASS: Admin-Einstellungen, Klassen, Projektcodes, Zugang, Aufgaben und Zuweisungen. Schüler- und Vorschauabläufe werden mit dem vollständigen Editor geprüft.');
   } finally {await browser.close();}

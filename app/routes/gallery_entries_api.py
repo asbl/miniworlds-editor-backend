@@ -19,6 +19,8 @@ from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, require_admin, require_csrf, require_teacher
 from ..gallery_import import (
+    PROCESSING_COLLECTION_SLUG,
+    PROCESSING_SKETCHES_QUERY,
     SLUG_RE,
     backfill_gallery_entries,
     clone_checkout,
@@ -26,6 +28,8 @@ from ..gallery_import import (
     diff_manifests,
     fetch_catalog,
     first_image_asset_id,
+    gallery_github_url,
+    is_processing_collection,
     ls_remote_head,
     read_example,
     refreeze_snapshot,
@@ -33,7 +37,7 @@ from ..gallery_import import (
     temp_clone_dir,
     validate_repo_url,
 )
-from ..gallery_summary import short_description
+from ..gallery_summary import short_description, uses_keyboard
 from ..models import GalleryEntry, Project, Snapshot, User, utcnow
 from ..services import ALLOWED_MEDIA, check_media_head, delete_project_cascade, snapshot_media_dir
 
@@ -68,24 +72,24 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         manifest = json.loads(e.files_manifest or "{}")
     except ValueError:
         manifest = {}
-    github_url = e.repo_url.removesuffix(".git") if e.repo_url and e.repo_url.startswith("https://") else None
-    if github_url and e.repo_path and e.commit_sha:
-        kind = "blob" if e.repo_path.endswith(".py") else "tree"
-        github_url += f"/{kind}/{e.commit_sha}/{quote(e.repo_path)}"
+    collection = is_processing_collection(e)
+    tags = [t for t in (e.tags or "").split(",") if t]
+    summary = short_description(e.short_description, e.description, snap if live else None)
+    has_repo_cover = bool(e.cover_asset_id and "cover.png" in manifest)
     d = {
         "id": e.id,
         "slug": e.slug,
         "title": e.title,
         "description": e.description if detail else e.description[:300],
-        "short_description": short_description(e.short_description, e.description, snap if live else None),
+        "short_description": summary,
         "category": e.category,
-        "tags": [t for t in (e.tags or "").split(",") if t],
+        "tags": tags,
         "source_type": e.source_type,
         "mode": e.mode,
         "repo_url": e.repo_url,
         "repo_path": e.repo_path,
         "commit_sha": e.commit_sha,
-        "github_url": github_url,
+        "github_url": gallery_github_url(e),
         "author_alias": e.author_alias,
         "license": e.license,
         "status": e.status,
@@ -110,11 +114,17 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
     else:
         d["zip_url"] = None
         d["edit_url"] = None
-    if not public:
+    if public:
+        d["preview_url"] = d["cover_url"] if e.cover or (live and (e.screenshot or has_repo_cover)) else None
+        d["uses_keyboard"] = not collection and uses_keyboard(tags, summary, snap if live else None)
+        if collection:
+            d["collection_query"] = PROCESSING_SKETCHES_QUERY
+            d["short_description"] = "Entdecke Grundlagen der Programmierung anhand einzelner Processing-Skizzen."
+    else:
         d["published_by"] = e.published_by
         d["short_description_manual"] = e.short_description
         d["has_cover"] = bool(e.cover)
-        d["has_repo_cover"] = bool(e.cover_asset_id and "cover.png" in manifest)
+        d["has_repo_cover"] = has_repo_cover
         d["screenshot_at"] = e.screenshot_at.isoformat() if e.screenshot_at else None
     return d
 
@@ -135,9 +145,13 @@ def public_gallery(
     settings: Settings = Depends(get_settings),
 ):
     query = db.query(GalleryEntry).filter_by(status="published")
-    if q:
-        like = f"%{q.strip()[:100]}%"
-        query = query.filter(GalleryEntry.title.contains(like) | GalleryEntry.description.contains(like) | GalleryEntry.short_description.contains(like))
+    for term in q.strip()[:100].split():
+        query = query.filter(
+            GalleryEntry.title.contains(term, autoescape=True)
+            | GalleryEntry.description.contains(term, autoescape=True)
+            | GalleryEntry.short_description.contains(term, autoescape=True)
+            | ("," + GalleryEntry.tags + ",").contains(f",{term},", autoescape=True)
+        )
     processing_objects = (GalleryEntry.category == "processing") & (
         ("," + GalleryEntry.tags + ",").contains(",objects_first,")
     )
@@ -146,6 +160,8 @@ def public_gallery(
         query = query.filter((GalleryEntry.category == category) | processing_objects)
     elif category:
         query = query.filter_by(category=category)
+        if category == "processing":
+            query = query.filter((GalleryEntry.slug != PROCESSING_COLLECTION_SLUG) | GalleryEntry.repo_path.is_not(None))
     if source in ("snapshot", "github"):
         query = query.filter_by(source_type=source)
     total = query.count()
@@ -155,7 +171,7 @@ def public_gallery(
         query = query.order_by(GalleryEntry.featured.desc(), GalleryEntry.sort_order.asc(), GalleryEntry.created_at.desc())
     else:
         query = query.order_by(GalleryEntry.created_at.desc())
-    rows = query.limit(max(1, min(limit, MAX_LIMIT))).offset(max(0, offset)).all()
+    rows = query.order_by(GalleryEntry.id.asc()).limit(max(1, min(limit, MAX_LIMIT))).offset(max(0, offset)).all()
     categories = {r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]}
     if db.query(GalleryEntry.id).filter_by(status="published").filter(processing_objects).first():
         categories.add("objects_first")

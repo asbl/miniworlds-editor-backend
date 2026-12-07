@@ -16,6 +16,10 @@ MAX_SHORT = 200
 _PLACEHOLDER = re.compile(r"^Beispiel „.*“ \(Kategorie .*\) aus miniworlds_examples$")
 _KEYBOARD = re.compile(r"\bon_key_\w+|\bon_pressed_\w+|\bis_key_pressed\b|\bkeyboard\.")
 _MOUSE = re.compile(r"\bon_clicked\w*|\bon_mouse_\w+|\bmouse\.|\bget_mouse_\w+")
+_KEYBOARD_DESCRIPTION = re.compile(
+    r"\b(?:Tastatur|WASD|Leertaste|Pfeiltasten|Tastendruck)\b|\bmit [WASD](?:/[WASD]| (?:vorwärts|rückwärts))\b",
+    re.IGNORECASE,
+)
 
 
 def first_sentences(text: str, limit: int) -> str:
@@ -73,3 +77,9 @@ def short_description(manual: str, description: str, snapshot=None) -> str:
     room = MAX_SHORT - (len(hint) + 1 if hint else 0)
     text = first_sentences(description, room) or first_sentences(readme, room)
     return " ".join(part for part in (text, hint) if part)
+
+
+def uses_keyboard(tags: list[str], description: str, snapshot) -> bool:
+    if "tastatur" in tags or _KEYBOARD_DESCRIPTION.search(description):
+        return True
+    return bool(snapshot and "Tastatur" in _snapshot_facts(snapshot.id, snapshot.version, bytes(snapshot.payload))[1])

@@ -175,9 +175,10 @@ URLs must be `https://github.com/<owner>/<repo>` with the owner on `GALLERY_REPO
 re-imports the current HEAD and answers with the changed-file diff; the pinned `commit_sha` is
 stored per entry.
 
-The cover is, in this order: the teacher's own upload (`POST …/cover`, image magic-byte checked,
+Gallery cards use the teacher's own upload (`POST …/cover`, image magic-byte checked,
 `GALLERY_COVER_MAX_BYTES`), a screenshot of the running program (`POST …/screenshot`, PNG; dropped
-when a refresh changes files), else the first image of the snapshot. The backend never runs gallery
+when a refresh changes files), or the repository's `cover.png`, in that order. The cover endpoint
+also serves the first snapshot image as a fallback for existing callers. The backend never runs gallery
 code itself: `scripts/gallery_screenshots.py` runs it in a sandboxed browser on a trusted machine
 (e.g. as a cron job) and uploads the image.
 

@@ -1,17 +1,23 @@
 {% extends "base.html" %}
-{% block title %}miniworlds Projekt: {{ slug }}{% endblock %}
+{% block title %}{{ title }} · miniworlds{% endblock %}
 {% block content %}
-<h2>{{ slug }}</h2>
+{% if gallery_url %}<a href="{{ gallery_url }}">← Galerie</a>{% endif %}
+<h1>{{ title }}</h1>
 <p class="muted">Veröffentlichte Version {{ version }} · {{ frozen_at }}</p>
-<p><a href="{{ player_url }}" target="_blank" rel="noopener">Projekt starten</a></p>
+{% if license %}<p class="muted">Lizenz {{ license }}</p>{% endif %}
+<div class="gallery-card-actions">
+  {% if collection_url %}<a class="button gallery-primary" href="{{ collection_url }}">Skizzen entdecken</a>
+  {% else %}<a class="button gallery-primary" href="{{ player_url }}" target="_blank" rel="noopener">Projekt starten</a>{% endif %}
+  {% if github_url %}<a class="button secondary" href="{{ github_url }}">Code auf GitHub ansehen</a>{% endif %}
+</div>
 
 {% if save and save.source %}
-<h3>Programm</h3>
-<pre><code>{{ save.source }}</code></pre>
+<h2>Programm</h2>
+<pre class="code-box" tabindex="0" role="region" aria-label="Programmcode"><code>{{ save.source }}</code></pre>
 {% endif %}
 
 {% if media %}
-<h3>Medien</h3>
+<h2>Medien</h2>
 <div class="table-wrap"><table>
   <thead><tr><th>Datei</th><th>Vorschau</th><th>Lizenz</th><th>Quelle</th></tr></thead>
   <tbody>

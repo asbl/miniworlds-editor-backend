@@ -130,6 +130,7 @@ def test_import_entry_creates_playable_snapshot(gclient, gteacher, tmp_path):
     # Snapshot öffentlich: Seite, Payload, Medium
     ppage = gclient.get("/p/mein-beispiel")
     assert ppage.status_code == 200
+    assert "<h1>Mein Beispiel</h1>" in ppage.text
     # Player-Link absolut auf dem Backend-Host (dort darf der Editor einbetten) + neues Tab
     assert 'href="http://test/player?public=mein-beispiel" target="_blank"' in ppage.text
     payload = gclient.get("/api/public/mein-beispiel").json()
@@ -460,9 +461,12 @@ def test_screenshot_cover_priority_and_short_description(gclient, gteacher, tmp_
     shot = PNG + b"shot" * 400_000  # über dem allgemeinen 1-MiB-Limit
     own = PNG + b"own"
     assert gclient.get("/api/gallery/aepfel/cover").content == PNG  # erstes Bild
+    item = gclient.get("/api/gallery/aepfel").json()["entry"]
+    assert item["preview_url"] is None and item["uses_keyboard"]
     r = gclient.post(base + "/screenshot", files={"file": ("s.png", shot)}, headers=headers)
     assert r.status_code == 200, r.text
     assert gclient.get("/api/gallery/aepfel/cover").content == shot
+    assert gclient.get("/api/gallery/aepfel").json()["entry"]["preview_url"] == "/api/gallery/aepfel/cover"
     gclient.post(base + "/cover", files={"file": ("c.png", own)}, headers=headers)
     assert gclient.get("/api/gallery/aepfel/cover").content == own
     gclient.delete(base + "/cover", headers=headers)
@@ -507,6 +511,7 @@ def test_processing_sketches_import_separately_and_replace_collection(gclient, g
     assert set(files) == {"main.py", "project.toml", "LICENSE.md", "images/bild.png", "cover.png"}
     assert gclient.get("/api/public/exrepo-01").json()["save"]["source"] == "print('first sketch')\n"
     assert gclient.get("/api/gallery/exrepo-01/cover").content == cover
+    assert gclient.get("/api/gallery/exrepo-01").json()["entry"]["preview_url"] == "/api/gallery/exrepo-01/cover"
     from app.routes import gallery_entries_api
     original_clone = gallery_entries_api.clone_checkout
     clone_calls = []
@@ -524,3 +529,25 @@ def test_processing_sketches_import_separately_and_replace_collection(gclient, g
         result = gclient.get("/api/gallery", params={"category": category}).json()
         assert {entry["slug"] for entry in result["entries"]} == {"exrepo-01", "exrepo-02", "exrepo-03"}
         assert {"processing", "objects_first"} <= set(result["categories"])
+
+
+def test_processing_collection_and_tag_search(gclient, gteacher, tmp_path):
+    url = make_repo(tmp_path)
+    old = post_entry(gclient, gteacher, url, slug="miniworlds-ex-processing", title="Processing-Beispiele",
+                     category="processing", description="Starten zeigt nur ein leeres Fenster.")
+    assert old.status_code == 200
+    sketch = post_entry(gclient, gteacher, url, repo_path="main.py", slug="skizze", title="Erste Welt",
+                        category="processing", tags="leicht,physik", description="Ein Kreis fällt.")
+    assert sketch.status_code == 200
+
+    overview = gclient.get("/api/gallery").json()["entries"]
+    collection = next(entry for entry in overview if entry["slug"] == "miniworlds-ex-processing")
+    assert collection["collection_query"] == "?category=processing&sort=title"
+    assert "leeres Fenster" not in collection["short_description"]
+    page = gclient.get("/p/miniworlds-ex-processing")
+    assert "Skizzen entdecken" in page.text and "Projekt starten" not in page.text
+
+    for params in ({"category": "processing"}, {"q": "physik leicht"}, {"q": "Kreis physik"}):
+        found = gclient.get("/api/gallery", params=params).json()["entries"]
+        assert [entry["slug"] for entry in found] == ["skizze"]
+    assert gclient.get("/api/gallery", params={"q": "%"}).json()["total"] == 0
