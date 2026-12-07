@@ -1,20 +1,10 @@
 (() => {
   "use strict";
+  const ui = window.miniworldsUI;
   const $ = id => document.getElementById(id);
-  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  let statusTimer = 0;
-  const status = (text, isError = false) => {
-    const box = $("dashboard-status");
-    box.textContent = text;
-    box.classList.toggle("error", isError);
-    clearTimeout(statusTimer);
-    // Fehlermeldungen bleiben länger stehen als eine Bestätigung.
-    statusTimer = setTimeout(() => { box.textContent = ""; box.classList.remove("error"); }, isError ? 12000 : 6000);
-  };
-  const guarded = fn => async event => {
-    event?.preventDefault();
-    try { await fn(event); } catch (error) { status(error.message, true); }
-  };
+  const esc = ui.esc;
+  const status = (text, isError = false) => ui.status($("dashboard-status"), text, isError);
+  const guarded = fn => ui.guarded(fn, $("dashboard-status"));
   let courses = [], projects = [], tasks = [], shares = [], myPublic = [], galleryEntries = [], templateCodes = [];
   let shownStudentCodes = null, codeRequest = 0;
   let codeDefaultsLoaded = false;
@@ -39,10 +29,7 @@
   const personName = p => p.project_type === "teacher" ? "" :
     pseudonymNames.get(p.pseudonym?.toLowerCase()) || nameMap.get(p.code) || workspaceNames.get(p.workspace_id) || "";
   async function api(path, options = {}) {
-    const response = await fetch(path, {...options, headers:{"Content-Type":"application/json", "X-CSRF-Token":sessionStorage.getItem("csrf") || "", ...(options.headers || {})}});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Die Aktion ist fehlgeschlagen (" + response.status + ").");
-    return body;
+    return ui.request(path, options);
   }
   const write = (path, method, body) => api(path, {method, body:JSON.stringify(body)});
   function button(text, callback, className = "secondary") {
@@ -91,14 +78,18 @@
         if (!$("show-student-codes").disabled) await showStudentCodes();
       });
       codes.setAttribute("aria-label", "Schülercodes für " + title.textContent + (c.school_year ? " · " + c.school_year : ""));
-      actions.append(codes, button(c.archived ? "Reaktivieren" : "Archivieren", async () => {
+      codes.dataset.focusKey = "course-codes-" + c.id;
+      const archive = button(c.archived ? "Reaktivieren" : "Archivieren", async () => {
         if (!c.archived && !confirm("Klasse archivieren? Projekte bleiben lesbar und herunterladbar, Änderungen werden gesperrt.")) return;
         await write("/api/teacher/courses/" + c.id, "PATCH", {archived:!c.archived}); await refresh();
-      }));
+      });
+      archive.dataset.focusKey = "course-archive-" + c.id;
+      actions.append(codes, archive);
       row.append(info, actions); $("courses-list").append(row);
     }
   }
   async function refresh() {
+    const focus = ui.focusKey();
     const result = await Promise.all([api("/api/teacher/courses"), api("/api/teacher/projects" + (nameMap.size ? "?with_code=true" : "")), api("/api/teacher/tasks"), api("/api/teacher/share-requests"), api("/api/teacher/my-public-tasks"), api("/api/teacher/gallery-entries"), api("/api/teacher/template-codes")]);
     courses = result[0].courses; projects = result[1].projects; tasks = result[2].tasks; shares = result[3].requests; myPublic = result[4].public_tasks; galleryEntries = result[5].entries;
     if (!codeDefaultsLoaded && result[1].code_defaults) {
@@ -120,6 +111,7 @@
     templateCodes = result[6].codes;
     hideStudentCodes();
     populateCourses(); renderProjects(); renderTemplateCodes(); renderTasks(); renderShares(); renderGallery();
+    ui.restoreFocus(focus);
   }
   function renderProjects(keepSelection = false) {
     const selected = keepSelection === true ? new Set(selectedProjectIds()) : new Set();
@@ -209,7 +201,9 @@
         if (!confirm("Projekt samt Medien und Abgaben endgültig löschen?")) return;
         await api(`/api/teacher/projects/${p.id}`, {method:"DELETE"}); await refresh();
       }, "danger")]));
-      row.querySelector(".project-actions").append(button("Verwalten", () => menu.showModal(), "secondary row-menu"), menu);
+      const manage = button("Verwalten", () => menu.showModal(), "secondary row-menu");
+      manage.dataset.focusKey = "project-manage-" + p.id;
+      row.querySelector(".project-actions").append(manage, menu);
       tbody.append(row);
     }
     document.querySelector("[data-local-names]").hidden = !localNameCount;
@@ -515,6 +509,7 @@
     }
   }
   async function showSubmissions(task, card) {
+    const focus = ui.focusKey();
     const {submissions} = await api(`/api/teacher/tasks/${task.id}/submissions`), box = card.querySelector(".submissions");
     box.replaceChildren();
     const label = document.createElement("label");label.textContent="Abgaben filtern ";
@@ -548,7 +543,11 @@
           }
           detail.dataset.loaded="true";
         })); row.querySelector(".answers-cell").append(detail);
-        if (s.status === "submitted") row.querySelector(".action-cell").append(button("Wieder öffnen",async()=>{await write(`/api/teacher/submissions/${s.submission_id}/reopen`,"POST",{});await showSubmissions(task,card);}));
+        if (s.status === "submitted") {
+          const reopen = button("Wieder öffnen",async()=>{await write(`/api/teacher/submissions/${s.submission_id}/reopen`,"POST",{});await showSubmissions(task,card);});
+          reopen.dataset.focusKey = "submission-reopen-" + s.submission_id;
+          row.querySelector(".action-cell").append(reopen);
+        }
         table.querySelector("tbody").append(row);
       }
     }
@@ -558,6 +557,7 @@
     };
     filter.addEventListener("change", render);
     render();
+    ui.restoreFocus(focus);
   }
   function renderShares() {
     $("share-list").replaceChildren();
@@ -645,9 +645,31 @@
   const TABS = [...document.querySelectorAll(".tab")].map(b => b.dataset.tab);
   const tabFromHash = () => { const name = location.hash.slice(1); return TABS.includes(name) ? name : "projects"; };
   function activateTab(name) {
-    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+    document.querySelectorAll(".tab").forEach(x => {
+      const active = x.dataset.tab === name;
+      x.classList.toggle("active", active);
+      x.setAttribute("aria-selected", String(active));
+      x.tabIndex = active ? 0 : -1;
+    });
     document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   }
+  document.querySelector(".tabs").addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const currentTab = document.activeElement?.dataset?.tab;
+    if (currentTab == null) return;
+    event.preventDefault();
+    const index = TABS.indexOf(currentTab);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1
+      : (index + (event.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+    const name = TABS[next];
+    if (location.hash === "#" + name) showTab(name).catch(error => status(error.message, true));
+    else location.hash = name;
+    // Erst nach dem Hashwechsel fokussieren: die Fragmentnavigation setzt den Fokus auf <body>
+    // zurück, sobald ein Element dieselbe id trägt (z.B. #gallery im Aufgaben-Tab). Sonst
+    // landen die Pfeiltasten wieder auf dem Dokument statt auf dem nächsten Tab.
+    const target = document.querySelector('.tab[data-tab="' + name + '"]');
+    if (target) target.focus();
+  });
   async function showTab(name) {
     activateTab(name);
     if(name==="tasks") await loadGallery();

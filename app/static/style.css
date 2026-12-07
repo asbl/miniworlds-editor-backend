@@ -108,6 +108,7 @@ button.secondary:hover { background: #f6f8fa; border-color: #b6c0cd; color: var(
 button.danger { background: var(--paper); color: #a22924; border-color: #e3c3c1; }
 button.danger:hover { background: #fdf4f3; border-color: #cfa4a1; }
 button:disabled { opacity: .45; cursor: default; }
+button[aria-busy="true"] { cursor: progress; }
 button:disabled:hover { background: var(--paper); border-color: var(--line-strong); }
 :focus-visible { outline: 3px solid #2f6fb5; outline-offset: 2px; }
 [hidden], .hidden { display: none !important; }

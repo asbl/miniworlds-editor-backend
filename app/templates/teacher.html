@@ -4,13 +4,13 @@
 {% block content %}
 <h2>Klassen und Projekte</h2>
 <p id="dashboard-status" role="status" aria-live="polite"></p>
-<nav class="tabs" aria-label="Bereiche">
-  <button data-tab="projects" class="tab active">Projekte</button>
-  <button data-tab="tasks" class="tab">Aufgaben</button>
-  <button data-tab="shares" class="tab">Freigaben</button>
-  <button data-tab="gallery" class="tab">Galerie</button>
+<nav class="tabs" aria-label="Bereiche" role="tablist">
+  <button data-tab="projects" class="tab active" id="tab-btn-projects" role="tab" aria-selected="true" aria-controls="tab-projects">Projekte</button>
+  <button data-tab="tasks" class="tab" id="tab-btn-tasks" role="tab" aria-selected="false" aria-controls="tab-tasks" tabindex="-1">Aufgaben</button>
+  <button data-tab="shares" class="tab" id="tab-btn-shares" role="tab" aria-selected="false" aria-controls="tab-shares" tabindex="-1">Freigaben</button>
+  <button data-tab="gallery" class="tab" id="tab-btn-gallery" role="tab" aria-selected="false" aria-controls="tab-gallery" tabindex="-1">Galerie</button>
 </nav>
-<div id="tab-projects" class="tab-panel">
+<div id="tab-projects" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-projects">
   <section>
     <div class="section-heading">
       <h3>Klassen</h3>
@@ -99,7 +99,7 @@
     <details class="panel"><summary>Abgabespeicher</summary><p id="archive-policy" class="muted"></p></details>
   </section>
 </div>
-<section id="tab-tasks" class="tab-panel hidden">
+<section id="tab-tasks" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-tasks">
   <h3>Aufgabe erstellen</h3>
   <p class="muted">Eine Aufgabe besteht aus Titel, Beschreibung und Aufgabenteilen. Jedes Teil ist entweder ein <strong>Text</strong> (Information oder Tipp) oder eine <strong>Checkbox</strong> (vom Schüler abhakbare Teilaufgabe). Optional verknüpfst du die Aufgabe mit einem Beispiel-Projekt und einer Klasse.</p>
   <form id="task-create-form">
@@ -130,8 +130,8 @@
     <div class="filter-bar"><label>Suche <input id="gallery-q"></label><button id="gallery-search" type="button">Suchen</button></div><div id="gallery"></div>
   </details>
 </section>
-<section id="tab-shares" class="tab-panel hidden"><h3>Freigaben</h3><div id="share-list"></div></section>
-<section id="tab-gallery" class="tab-panel hidden">
+<section id="tab-shares" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-shares"><h3>Freigaben</h3><div id="share-list"></div></section>
+<section id="tab-gallery" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-gallery">
   <h3>Galerie-Beiträge</h3>
   <p class="muted">Beispiele in der öffentlichen Galerie (gallery.miniworlds.opencoding.de) veröffentlichen: aus dem GitHub-Katalog, per eigener Repo-Adresse oder als Verlinkung. Schüler-Freigaben nimmst du im Tab „Freigaben“ in die Galerie auf.</p>
   <details class="panel"><summary>Aus dem GitHub-Katalog hinzufügen</summary>

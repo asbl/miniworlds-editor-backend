@@ -16,43 +16,10 @@
     } catch (_) { sessionStorage.removeItem(key); }
   });
 
+  const ui = window.miniworldsUI;
+  const request = ui.request;
+  const el = id => document.getElementById(id);
 
-  function csrf() { return sessionStorage.getItem("csrf") || ""; }
-  function stoken() { return sessionStorage.getItem("stoken") || ""; }
-
-  async function api(path, opts) {
-    opts = opts || {};
-    opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-    // The session cookie is shared by all tabs, sessionStorage is not: fetch the current token before writing.
-    if (opts.method && opts.method !== "GET") {
-      const session = await fetch("/api/auth/session");
-      if (session.ok) sessionStorage.setItem("csrf", (await session.json()).csrf);
-    }
-    if (csrf()) opts.headers["X-CSRF-Token"] = csrf();
-    if (stoken() && (path.indexOf("/api/play") === 0 || path === "/api/claim")) {
-      opts.headers["Authorization"] = "Bearer " + stoken();
-    }
-    const response = await fetch(path, opts);
-    if (path.startsWith("/api/admin/") && !response.ok) {
-      const body=await response.json().catch(()=>({}));
-      throw new Error(typeof body.detail === "string" ? body.detail : "Aktion fehlgeschlagen ("+response.status+").");
-    }
-    return response;
-  }
-
-  async function apiJson(path, opts) {
-    const r = await api(path, opts);
-    let data = null;
-    try { data = await r.json(); } catch (e) { /* ignore */ }
-    return { status: r.status, data: data };
-  }
-
-  function el(id) { return document.getElementById(id); }
-  function esc(s) {
-    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
-    });
-  }
   function fmtBytes(n) {
     if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
     if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
@@ -79,18 +46,20 @@
 
   async function logout() {
     const button = el("logout-btn");
+    if (button.disabled) return;
     button.disabled = true;
     try {
       if (window.miniworldsBeforeLogout) await window.miniworldsBeforeLogout();
-      const result = await apiJson("/api/auth/logout", { method: "POST", body: "{}" });
-      if (result.status !== 200 && result.status !== 401) throw new Error("Abmelden ist fehlgeschlagen. Bitte erneut versuchen.");
+      try {
+        await request("/api/auth/logout", { method: "POST", body: "{}" });
+      } catch (error) {
+        if (error.status !== 401) throw error; // Bereits abgemeldet ist ein Erfolg.
+      }
       window.dispatchEvent(new Event("miniworlds:logout"));
       sessionStorage.clear();
       location.href = "/";
     } catch (error) {
-      const status = el("workspace-status") || el("dashboard-status") || el("app-status");
-      if (status) { status.textContent = error.message; status.classList.add("error"); }
-      else alert(error.message);
+      ui.status(el("workspace-status") || el("dashboard-status") || el("app-status"), error.message || "Abmelden fehlgeschlagen. Bitte erneut versuchen.", true);
       button.disabled = false;
     }
   }
@@ -101,110 +70,90 @@
 
   /* ---------- Login ---------- */
   if (page === "login") {
-    el("login-form").addEventListener("submit", async function (ev) {
-      ev.preventDefault();
+    el("login-form").addEventListener("submit", ui.guarded(async function (ev) {
       const f = ev.target;
       el("err").textContent = "";
-      const res = await apiJson("/api/auth/login", {
+      const data = await request("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email: f.email.value, password: f.password.value, role: f.dataset.role }),
       });
-      if (res.status === 200) {
-        sessionStorage.setItem("csrf", res.data.csrf);
-        const next = new URLSearchParams(location.search).get("next");
-        // Nur same-origin-Pfade. Über URL-Parsing prüfen: Backslash und Steuerzeichen (\t, \n, \r)
-        // werden im Special-Scheme-URL-Parser zu "/" bzw. entfernt — "/\t//evil" würde sonst nach extern zeigen.
-        let safeNext = null;
-        try {
-          const u = new URL(next || "", location.origin);
-          if (next && next.startsWith("/") && u.origin === location.origin) safeNext = u.pathname + u.search + u.hash;
-        } catch { /* ungültige URL ignorieren */ }
-        location.href = safeNext || (res.data.role === "admin" ? "/admin" : "/teacher");
-      } else {
-        el("err").textContent = (res.data && res.data.detail) || "Anmeldung fehlgeschlagen";
-      }
-    });
+      sessionStorage.setItem("csrf", data.csrf);
+      const next = new URLSearchParams(location.search).get("next");
+      // Nur same-origin-Pfade. Über URL-Parsing prüfen: Backslash und Steuerzeichen (\t, \n, \r)
+      // werden im Special-Scheme-URL-Parser zu "/" bzw. entfernt — "/\t//evil" würde sonst nach extern zeigen.
+      let safeNext = null;
+      try {
+        const u = new URL(next || "", location.origin);
+        if (next && next.startsWith("/") && u.origin === location.origin) safeNext = u.pathname + u.search + u.hash;
+      } catch { /* ungültige URL ignorieren */ }
+      location.href = safeNext || (data.role === "admin" ? "/admin" : "/teacher");
+    }, el("err")));
   }
 
   /* ---------- Passwort zurücksetzen / ändern ---------- */
-  async function submitPassword(form, path, onSuccess, message) {
-    message.textContent = "";
+  async function submitPassword(form, path, onSuccess) {
     const body = Object.fromEntries(new FormData(form));
-    const res = await apiJson(path, { method: "POST", body: JSON.stringify(body) });
-    if (res.status === 200) {
-      sessionStorage.setItem("csrf", res.data.csrf);
-      onSuccess();
-    } else {
-      const detail = res.data && res.data.detail;
-      message.textContent = typeof detail === "string" ? detail : "Bitte die Eingaben prüfen (neues Passwort mindestens 8 Zeichen).";
-    }
+    const data = await request(path, { method: "POST", body: JSON.stringify(body) });
+    sessionStorage.setItem("csrf", data.csrf);
+    onSuccess();
   }
   if (page === "reset") {
-    el("reset-form").addEventListener("submit", function (ev) {
-      ev.preventDefault();
-      submitPassword(ev.target, "/api/auth/reset", () => { location.href = "/teacher"; }, el("err"));
-    });
+    el("reset-form").addEventListener("submit", ui.guarded(ev => submitPassword(ev.target, "/api/auth/reset", () => { location.href = "/teacher"; }), el("err")));
   }
   const passwordForm = el("password-form");
-  if (passwordForm) passwordForm.addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    submitPassword(passwordForm, "/api/auth/password", () => {
-      passwordForm.reset();
-      el("password-status").textContent = "Passwort geändert. Andere Sitzungen wurden abgemeldet.";
-    }, el("password-status"));
-  });
+  if (passwordForm) passwordForm.addEventListener("submit", ui.guarded(() => submitPassword(passwordForm, "/api/auth/password", () => {
+    passwordForm.reset();
+    el("password-status").textContent = "Passwort geändert. Andere Sitzungen wurden abgemeldet.";
+  }), el("password-status")));
 
   /* ---------- Claim ---------- */
   if (page === "claim") {
     const f = el("claim-form");
-    f.invite_code.addEventListener("change", async function () {
-      const res = await apiJson("/api/auth/invite-code-check", {
-        method: "POST",
-        body: JSON.stringify({ invite_code: f.invite_code.value, email: "", password: "" }),
-      });
-      if (res.status === 200) el("school-field").value = res.data.school || "";
-    });
-    f.addEventListener("submit", async function (ev) {
-      ev.preventDefault();
-      el("err").textContent = "";
-      const res = await apiJson("/api/auth/claim", {
-        method: "POST",
-        body: JSON.stringify({ invite_code: f.invite_code.value, email: f.email.value, password: f.password.value }),
-      });
-      if (res.status === 200) {
-        sessionStorage.setItem("csrf", res.data.csrf);
-        location.href = "/teacher";
-      } else {
-        el("err").textContent = (res.data && res.data.detail) || "Fehler";
+    f.invite_code.addEventListener("change", ui.guarded(async () => {
+      try {
+        const data = await request("/api/auth/invite-code-check", {
+          method: "POST",
+          body: JSON.stringify({ invite_code: f.invite_code.value, email: "", password: "" }),
+        });
+        el("school-field").value = data.school || "";
+      } catch (_) {
+        el("err").textContent = "Schule konnte nicht automatisch ermittelt werden. Bitte selbst eintragen.";
       }
-    });
+    }));
+    f.addEventListener("submit", ui.guarded(async ev => {
+      const form = ev.target;
+      el("err").textContent = "";
+      const data = await request("/api/auth/claim", {
+        method: "POST",
+        body: JSON.stringify({ invite_code: form.invite_code.value, email: form.email.value, password: form.password.value }),
+      });
+      sessionStorage.setItem("csrf", data.csrf);
+      location.href = "/teacher";
+    }, el("err")));
   }
 
   /* ---------- Admin ---------- */
   if (page === "admin") {
     function adminError(error) {
-      el("app-status").textContent=error.message || "Keine Verbindung.";
-      el("app-status").classList.add("error");
+      ui.status(el("app-status"), error.message || "Keine Verbindung.", true);
     }
     function adminOn(element, type, callback) {
-      element.addEventListener(type, async event=>{
-        try { await callback(event); } catch(error) { adminError(error); }
-      });
+      element.addEventListener(type, ui.guarded(callback, el("app-status")));
     }
     async function loadInvites() {
-      const res = await apiJson("/api/admin/invites");
+      const res = await request("/api/admin/invites");
       const tb = el("invites-table").querySelector("tbody");
       tb.innerHTML = "";
-      (res.data.invites || []).forEach(function (inv) {
+      (res.invites || []).forEach(function (inv) {
         const tr = document.createElement("tr");
-        tr.innerHTML = "<td>" + esc(inv.school) + "</td><td>" + esc(inv.email || "—") + "</td><td>" + fmtTs(inv.created_at) +
+        tr.innerHTML = "<td>" + ui.esc(inv.school) + "</td><td>" + ui.esc(inv.email || "—") + "</td><td>" + fmtTs(inv.created_at) +
           "</td><td>" + (inv.expires_at ? fmtTs(inv.expires_at) : "Unbegrenzt") + "</td><td>" + (inv.claimed_at ? fmtTs(inv.claimed_at) : "—") + "</td>";
         const td = document.createElement("td");
         if (!inv.claimed_at) {
           const b = document.createElement("button");
           b.className = "danger"; b.textContent = "Löschen";
           adminOn(b, "click", async function () {
-            await api("/api/admin/invites/" + inv.id, { method: "DELETE" });
+            await request("/api/admin/invites/" + inv.id, { method: "DELETE" });
             await loadInvites();
           });
           td.appendChild(b);
@@ -212,31 +161,27 @@
         tr.appendChild(td);
         tb.appendChild(tr);
       });
-      if (!(res.data.invites || []).length) tb.innerHTML='<tr><td colspan="6" class="empty-row">Keine Lehrercodes.</td></tr>';
+      if (!(res.invites || []).length) tb.innerHTML='<tr><td colspan="6" class="empty-row">Keine Lehrercodes.</td></tr>';
     }
     adminOn(el("invite-form"), "submit", async function (ev) {
-      ev.preventDefault();
       const f = ev.target;
-      const res = await apiJson("/api/admin/invites", {
+      const res = await request("/api/admin/invites", {
         method: "POST",
         body: JSON.stringify({ school: f.school.value, email: f.email.value || null }),
       });
-      if (res.status === 200) {
-        const box = el("new-code");
-        box.classList.remove("hidden");
-        box.textContent = res.data.code + "\nNur einmal sichtbar.";
-        f.reset();
-        await loadInvites();
-      }
+      const box = el("new-code");
+      box.classList.remove("hidden");
+      box.textContent = res.code + "\nNur einmal sichtbar.";
+      f.reset();
+      await loadInvites();
     });
     async function loadSettings() {
-      const res = await apiJson("/api/admin/settings");
-      el("settings-form").teacher_quota_cap.value = res.data.teacher_quota_cap / 1048576;
-      el("settings-form").student_default_quota.value = res.data.student_default_quota / 1048576;
+      const res = await request("/api/admin/settings");
+      el("settings-form").teacher_quota_cap.value = res.teacher_quota_cap / 1048576;
+      el("settings-form").student_default_quota.value = res.student_default_quota / 1048576;
     }
     adminOn(el("settings-form"), "submit", async function (ev) {
-      ev.preventDefault();
-      await apiJson("/api/admin/settings", {
+      await request("/api/admin/settings", {
         method: "PATCH",
         body: JSON.stringify({
           teacher_quota_cap: Math.round(Number(ev.target.teacher_quota_cap.value)*1048576),
@@ -244,21 +189,21 @@
         }),
       });
       await loadSettings();
-      el("app-status").classList.remove("error");el("app-status").textContent="Gespeichert.";
+      ui.status(el("app-status"), "Gespeichert.");
     });
     async function loadTeachers() {
-      const res = await apiJson("/api/admin/teachers");
+      const res = await request("/api/admin/teachers");
       const tb = el("teachers-table").querySelector("tbody");
       tb.innerHTML = "";
-      (res.data.teachers || []).forEach(function (t) {
+      (res.teachers || []).forEach(function (t) {
         const tr = document.createElement("tr");
-        tr.innerHTML = "<td>" + esc(t.email) + "</td><td>" + esc(t.school || "—") + "</td><td>" + t.projects + "</td><td>" + (t.disabled ? "gesperrt" : "aktiv") + "</td><td>" + (t.api_keys || 0) + "</td>";
+        tr.innerHTML = "<td>" + ui.esc(t.email) + "</td><td>" + ui.esc(t.school || "—") + "</td><td>" + t.projects + "</td><td>" + (t.disabled ? "gesperrt" : "aktiv") + "</td><td>" + (t.api_keys || 0) + "</td>";
         const td = document.createElement("td");
         const b = document.createElement("button");
         b.className = t.disabled ? "secondary" : "danger";
         b.textContent = t.disabled ? "Entsperren" : "Sperren";
         adminOn(b, "click", async function () {
-          await api("/api/admin/teachers/" + t.id + "/disable", { method: "POST", body: JSON.stringify({ disabled: !t.disabled }) });
+          await request("/api/admin/teachers/" + t.id + "/disable", { method: "POST", body: JSON.stringify({ disabled: !t.disabled }) });
           await loadTeachers();
         });
         td.appendChild(b);
@@ -267,10 +212,10 @@
           reset.className = "secondary";
           reset.textContent = "Passwort-Code";
           adminOn(reset, "click", async function () {
-            const result = await apiJson("/api/admin/teachers/" + t.id + "/reset-code", { method: "POST", body: "{}" });
+            const result = await request("/api/admin/teachers/" + t.id + "/reset-code", { method: "POST", body: "{}" });
             const box = el("reset-code");
             box.classList.remove("hidden");
-            box.textContent = t.email + ": " + result.data.code + "\nNur einmal sichtbar, 24 Stunden gültig. Einlösen unter " + location.origin + "/teacher/reset";
+            box.textContent = t.email + ": " + result.code + "\nNur einmal sichtbar, 24 Stunden gültig. Einlösen unter " + location.origin + "/teacher/reset";
           });
           td.appendChild(reset);
         }
@@ -279,12 +224,11 @@
           revoke.className = "danger";
           revoke.textContent = "API-Schlüssel widerrufen";
           adminOn(revoke, "click", async function () {
-            const keys = await apiJson("/api/admin/teachers/" + t.id + "/api-keys");
-            const lines = (keys.data.keys || []).map(k => "· " + k.name + " (" + k.prefix + "…, " + k.scopes.join(", ") + ", bis " + fmtTs(k.expires_at) + ")").join("\n");
+            const keys = await request("/api/admin/teachers/" + t.id + "/api-keys");
+            const lines = (keys.keys || []).map(k => "· " + k.name + " (" + k.prefix + "…, " + k.scopes.join(", ") + ", bis " + fmtTs(k.expires_at) + ")").join("\n");
             if (!confirm("Alle " + t.api_keys + " API-Schlüssel von " + t.email + " widerrufen? Sie gelten ab sofort nicht mehr.\n\n" + lines)) return;
-            const res = await apiJson("/api/admin/teachers/" + t.id + "/api-keys", { method: "DELETE" });
-            el("app-status").classList.remove("error");
-            el("app-status").textContent = (res.data.revoked || 0) + " Schlüssel widerrufen.";
+            const res = await request("/api/admin/teachers/" + t.id + "/api-keys", { method: "DELETE" });
+            ui.status(el("app-status"), (res.revoked || 0) + " Schlüssel widerrufen.");
             await loadTeachers();
           });
           td.appendChild(revoke);
@@ -292,22 +236,22 @@
         tr.appendChild(td);
         tb.appendChild(tr);
       });
-      if (!(res.data.teachers || []).length) tb.innerHTML='<tr><td colspan="6" class="empty-row">Keine Lehrerzugänge.</td></tr>';
+      if (!(res.teachers || []).length) tb.innerHTML='<tr><td colspan="6" class="empty-row">Keine Lehrerzugänge.</td></tr>';
     }
     async function loadPublicTasks() {
-      const res = await apiJson("/api/admin/public-tasks");
+      const res = await request("/api/admin/public-tasks");
       const box = el("public-tasks-list");
       if (!box) return;
       box.innerHTML = "";
-      if (!(res.data.public_tasks || []).length) box.textContent="Keine öffentlichen Aufgaben.";
-      (res.data.public_tasks || []).forEach(function (t) {
+      if (!(res.public_tasks || []).length) box.textContent="Keine öffentlichen Aufgaben.";
+      (res.public_tasks || []).forEach(function (t) {
         const li = document.createElement("li");
         li.textContent = [t.title, "Version " + t.version, t.status === "hidden" ? "Verborgen" : "Öffentlich", t.school || t.author_alias, t.license].filter(Boolean).join(" · ") + " ";
         const b = document.createElement("button");
         b.className = "danger";
         b.textContent = t.status === "hidden" ? "Einblenden" : "Verbergen";
         adminOn(b, "click", async function () {
-          await api("/api/admin/public-tasks/" + t.id + "/hide", { method: "POST", body: JSON.stringify({ hidden: t.status !== "hidden" }) });
+          await request("/api/admin/public-tasks/" + t.id + "/hide", { method: "POST", body: JSON.stringify({ hidden: t.status !== "hidden" }) });
           await loadPublicTasks();
         });
         li.appendChild(b);
@@ -315,10 +259,10 @@
       });
     }
     async function loadAudit() {
-      const res = await apiJson("/api/admin/audit?limit=100");
+      const res = await request("/api/admin/audit?limit=100");
       const ul = el("audit-list");
       ul.innerHTML = "";
-      (res.data.entries || []).forEach(function (e) {
+      (res.entries || []).forEach(function (e) {
         const li = document.createElement("li");
         li.textContent = [fmtTs(e.ts), window.miniworldsAuditLabel(e.action), e.target].filter(Boolean).join(" · ");
         const details=document.createElement("details"), summary=document.createElement("summary"), data=document.createElement("pre");
@@ -333,14 +277,13 @@
   /* ---------- Öffentliche Seite: Melden ---------- */
   if (page === "public") {
     const f = el("report-form");
-    if (f) f.addEventListener("submit", async function (ev) {
-      ev.preventDefault();
+    if (f) f.addEventListener("submit", ui.guarded(async function () {
       const slug = location.pathname.split("/").pop();
-      const res = await apiJson("/api/public/" + encodeURIComponent(slug) + "/report", {
+      const data = await request("/api/public/" + encodeURIComponent(slug) + "/report", {
         method: "POST",
         body: JSON.stringify({ reason: f.reason.value }),
       });
-      el("report-msg").textContent = res.status === 200 ? res.data.message : ((res.data && res.data.detail) || "Fehler");
-    });
+      el("report-msg").textContent = data.message;
+    }, el("report-msg")));
   }
 })();

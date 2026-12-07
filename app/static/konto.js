@@ -1,26 +1,14 @@
 /* miniworlds backend — Kontoseite: Passwort, KI-Schlüssel, Protokoll */
 (() => {
   "use strict";
+  const ui = window.miniworldsUI;
   const $ = id => document.getElementById(id);
-  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const fmtDate = value => value ? new Date(value).toLocaleString("de-DE") : "—";
-  let statusTimer = 0;
-  const status = (text, isError = false) => {
-    const box = $("dashboard-status");
-    box.textContent = text;
-    box.classList.toggle("error", isError);
-    clearTimeout(statusTimer);
-    statusTimer = setTimeout(() => { box.textContent = ""; box.classList.remove("error"); }, isError ? 12000 : 6000);
-  };
-  const guarded = fn => async event => {
-    event?.preventDefault();
-    try { await fn(event); } catch (error) { status(error.message, true); }
-  };
+  const esc = ui.esc;
+  const fmtDate = ui.fmtDate;
+  const status = (text, isError = false) => ui.status($("dashboard-status"), text, isError);
+  const guarded = fn => ui.guarded(fn, $("dashboard-status"));
   async function api(path, options = {}) {
-    const response = await fetch(path, {...options, headers:{"Content-Type":"application/json", "X-CSRF-Token":sessionStorage.getItem("csrf") || "", ...(options.headers || {})}});
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Die Aktion ist fehlgeschlagen (" + response.status + ").");
-    return body;
+    return ui.request(path, options);
   }
   const write = (path, method, body) => api(path, {method, body:JSON.stringify(body)});
   function button(text, callback, className = "secondary") {
@@ -58,20 +46,24 @@
     ].join("\n");
   }
   async function renderApiKeys() {
+    const focus = ui.focusKey();
     const {keys} = await api("/api/teacher/api-keys"), box = $("apikey-list");
     box.replaceChildren();
-    if (!keys.length) { box.textContent = "Noch keine Schlüssel."; return; }
+    if (!keys.length) { box.textContent = "Noch keine Schlüssel."; ui.restoreFocus(focus); return; }
     for (const k of keys) {
       const card = document.createElement("article"); card.className = "task-card";
       const until = k.expires_at ? new Date(k.expires_at) : null;
       card.innerHTML = `<h4>${esc(k.name)}</h4><p><code>${esc(k.prefix)}…</code> · ${k.expired ? "abgelaufen" : "gültig"} bis ${esc(fmtDate(k.expires_at))}${until && !k.expired ? " (" + Math.max(0, Math.ceil((until-new Date())/86400000)) + " Tage)" : ""} · zuletzt benutzt ${esc(fmtDate(k.last_used_at))}</p><p>${esc(k.scopes.map(scopeLabel).join(" · "))}</p>`;
-      card.append(button("Widerrufen", async () => {
+      const revoke = button("Widerrufen", async () => {
         if (!confirm("Schlüssel „" + k.name + "“ widerrufen? Er gilt ab sofort nicht mehr.")) return;
         await api("/api/teacher/api-keys/" + k.id, {method:"DELETE"});
         status("Schlüssel widerrufen."); await renderApiKeys();
-      }, "danger"));
+      }, "danger");
+      revoke.dataset.focusKey = "apikey-revoke-" + k.id;
+      card.append(revoke);
       box.append(card);
     }
+    ui.restoreFocus(focus);
   }
   $("apikey-form").addEventListener("submit", guarded(async e => {
     const f = e.target;
