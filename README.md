@@ -177,8 +177,8 @@ stored per entry.
 
 Gallery cards use the teacher's own upload (`POST …/cover`, image magic-byte checked,
 `GALLERY_COVER_MAX_BYTES`), a screenshot of the running program (`POST …/screenshot`, PNG; dropped
-when a refresh changes files), or the repository's `cover.png`, in that order. The cover endpoint
-also serves the first snapshot image as a fallback for existing callers. The backend never runs gallery
+when a refresh changes files), the repository's `cover.png`, or the first snapshot image as a fallback,
+in that order. The backend never runs gallery
 code itself: `scripts/gallery_screenshots.py` runs it in a sandboxed browser on a trusted machine
 (e.g. as a cron job) and uploads the image.
 
