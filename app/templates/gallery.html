@@ -3,23 +3,33 @@
 {% block scripts %}<script src="{{ static('/static/gallery.js') }}" defer></script>{% endblock %}
 {% block content %}
 <h1>Galerie</h1>
-<p class="muted">Beispiele aus der Community und aus GitHub — starten, im Editor bearbeiten oder ansehen.</p>
-<div class="filter-bar">
-  <label>Suche <input id="g-q" placeholder="Titel oder Beschreibung"></label>
-  <label>Kategorie <select id="g-category"><option value="">Alle</option></select></label>
-  <label>Quelle <select id="g-source"><option value="">Alle</option><option value="snapshot">Community</option><option value="github">GitHub</option></select></label>
-  <label>Sortierung <select id="g-sort"><option value="newest">Neueste</option><option value="featured">Empfohlen</option><option value="title">Titel A–Z</option></select></label>
-  <button id="g-search" type="button">Suchen</button>
+<form id="g-search" class="filter-bar gallery-filters" role="search" aria-label="Beispiele suchen">
+  <label class="gallery-search">Suche <input id="g-q" type="search" placeholder="Titel, Thema oder Niveau" maxlength="100"></label>
+  <div class="gallery-selects">
+    <label>Kategorie <select id="g-category"><option value="">Alle</option></select></label>
+    <label>Quelle <select id="g-source"><option value="">Alle</option><option value="snapshot">Community</option><option value="github">GitHub</option></select></label>
+    <label>Sortierung <select id="g-sort"><option value="newest">Neueste</option><option value="featured">Empfohlen</option><option value="title">Titel A–Z</option></select></label>
+  </div>
+</form>
+<div class="gallery-result-bar">
+  <p id="g-status" role="status">Die Galerie wird geladen …</p>
+  <button id="g-reset" type="button" class="secondary" hidden>Filter zurücksetzen</button>
+  <button id="g-retry" type="button" class="secondary" hidden>Erneut versuchen</button>
 </div>
-<p id="g-status" role="status" aria-live="polite"></p>
+<p id="g-sketches-fallback" hidden><a href="https://github.com/asbl/miniworlds-ex-processing">Processing-Skizzen auf GitHub ansehen</a></p>
 <div id="g-grid" class="gallery-grid"></div>
 <button id="g-more" type="button" class="secondary" hidden>Mehr laden</button>
-<details class="panel"><summary>Eintrag melden</summary>
+<noscript><p>Die Galerie benötigt JavaScript für die Suche und die Anzeige der Beispiele.</p></noscript>
+<dialog id="g-report" class="gallery-report" aria-labelledby="g-report-title" aria-describedby="g-report-project">
+  <h2 id="g-report-title">Eintrag melden</h2>
+  <p id="g-report-project"></p>
   <form id="g-report-form">
-    <label>Grund <input name="reason" required></label>
-    <input type="hidden" name="slug">
-    <button>Melden</button>
+    <label>Grund <textarea name="reason" required maxlength="1000" autofocus></textarea></label>
   </form>
   <p id="g-report-msg" role="status"></p>
-</details>
+  <div class="gallery-card-actions">
+    <button id="g-report-close" type="button" class="secondary">Schließen</button>
+    <button id="g-report-submit" type="submit" form="g-report-form">Meldung senden</button>
+  </div>
+</dialog>
 {% endblock %}

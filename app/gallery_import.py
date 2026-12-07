@@ -17,7 +17,7 @@ import subprocess
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -29,6 +29,8 @@ from .security import encrypt_code, gen_code, hash_code
 from .services import ALLOWED_MEDIA, check_media_head, default_quota, project_media_dir, snapshot_media_dir
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,59}$")
+PROCESSING_COLLECTION_SLUG = "miniworlds-ex-processing"
+PROCESSING_SKETCHES_QUERY = "?category=processing&sort=title"
 
 LICENSE_PATTERNS = [
     ("CC0", ("cc0", "creative commons zero", "public domain dedication")),
@@ -42,6 +44,20 @@ LICENSE_PATTERNS = [
 ]
 
 LICENSE_FILENAMES = ("license", "licence", "copying", "asset_licenses")
+
+
+def is_processing_collection(entry: GalleryEntry) -> bool:
+    return entry.slug == PROCESSING_COLLECTION_SLUG and entry.category == "processing" and entry.repo_path is None
+
+
+def gallery_github_url(entry: GalleryEntry) -> str | None:
+    if not entry.repo_url or not entry.repo_url.startswith("https://"):
+        return None
+    url = entry.repo_url.removesuffix(".git")
+    if entry.repo_path and entry.commit_sha:
+        kind = "blob" if entry.repo_path.endswith(".py") else "tree"
+        return f"{url}/{kind}/{entry.commit_sha}/{quote(entry.repo_path)}"
+    return url
 
 
 def slugify(name: str) -> str:

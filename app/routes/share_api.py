@@ -16,6 +16,7 @@ from ..archives import project_zip
 from ..audit import log_audit
 from ..config import Settings
 from ..deps import get_db, get_settings, get_student_project, require_admin, require_csrf, require_teacher
+from ..gallery_import import PROCESSING_SKETCHES_QUERY, gallery_github_url, is_processing_collection
 from ..models import GalleryEntry, MediaAsset, Project, Save, ShareRequest, Snapshot, Task, TaskAssignment, User, utcnow
 from .gallery_api import publish_task_record
 from ..services import compute_used_bytes, project_access_code, project_media_dir, snapshot_media_dir
@@ -405,6 +406,12 @@ def public_page(slug: str, request: Request, db: Session = Depends(get_db), sett
     if not snap:
         raise HTTPException(404, "Projekt nicht (mehr) öffentlich verfügbar")
     payload = json.loads(snap.payload)
+    entry = db.query(GalleryEntry).filter_by(slug=slug, snapshot_id=snap.id).first()
+    collection = entry is not None and is_processing_collection(entry)
+    if entry and entry.status != "published":
+        entry = None
+    title = payload.get("title") or ("Processing-Beispiele" if collection else snap.slug)
+    gallery_url = settings.gallery_url.rstrip("/") + "/"
     return TEMPLATES.TemplateResponse(
         request,
         "public.html",
@@ -412,9 +419,14 @@ def public_page(slug: str, request: Request, db: Session = Depends(get_db), sett
             "page": "public",
             "slug": snap.slug,
             "version": snap.version,
-            "frozen_at": payload.get("frozen_at"),
+            "title": entry.title if entry else title,
+            "frozen_at": snap.created_at.strftime("%d.%m.%Y"),
             "save": payload.get("save"),
             "media": payload.get("media", []),
+            "gallery_url": gallery_url if entry or collection else None,
+            "collection_url": gallery_url + PROCESSING_SKETCHES_QUERY if collection else None,
+            "github_url": gallery_github_url(entry) if entry else None,
+            "license": entry.license if entry else None,
             # Absolut auf dem Backend-Host: nur dort darf der Editor eingebettet werden
             # (frame-ancestors); auf der Galerie-Subdomain würde /player blockiert.
             "player_url": f"{settings.base_url.rstrip('/')}/player?public={snap.slug}",
