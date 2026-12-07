@@ -115,7 +115,7 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         d["zip_url"] = None
         d["edit_url"] = None
     if public:
-        d["preview_url"] = d["cover_url"] if e.cover or (live and (e.screenshot or has_repo_cover)) else None
+        d["preview_url"] = d["cover_url"] if e.cover or (live and (e.screenshot or e.cover_asset_id)) else None
         d["uses_keyboard"] = not collection and uses_keyboard(tags, summary, snap if live else None)
         if collection:
             d["collection_query"] = PROCESSING_SKETCHES_QUERY

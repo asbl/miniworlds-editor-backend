@@ -93,6 +93,7 @@ def test_link_only_entry(gclient, gteacher, tmp_path):
     assert "nur-link" in slugs
     r = gclient.get("/api/gallery/nur-link")
     assert r.json()["entry"]["repo_url"] == url
+    assert r.json()["entry"]["preview_url"] is None
     # interne Lehrer-ID nicht öffentlich
     assert "published_by" not in r.json()["entry"]
     assert all("published_by" not in e for e in gclient.get("/api/gallery").json()["entries"])
@@ -462,7 +463,7 @@ def test_screenshot_cover_priority_and_short_description(gclient, gteacher, tmp_
     own = PNG + b"own"
     assert gclient.get("/api/gallery/aepfel/cover").content == PNG  # erstes Bild
     item = gclient.get("/api/gallery/aepfel").json()["entry"]
-    assert item["preview_url"] is None and item["uses_keyboard"]
+    assert item["preview_url"] == "/api/gallery/aepfel/cover" and item["uses_keyboard"]
     r = gclient.post(base + "/screenshot", files={"file": ("s.png", shot)}, headers=headers)
     assert r.status_code == 200, r.text
     assert gclient.get("/api/gallery/aepfel/cover").content == shot
