@@ -820,12 +820,45 @@
   }));
   $("gallery-catalog-load").addEventListener("click", guarded(loadCatalog));
   $("gallery-catalog-all").addEventListener("click", guarded(async () => {
-    if (!confirm("Alle Beispiele aus dem Katalog importieren? Modus „importieren“ — jedes wird eingefroren und spielbar veröffentlicht.")) return;
-    const box = $("gallery-catalog-status"); box.textContent = "Importiere … (dauert etwas)";
-    const r = await write("/api/teacher/gallery-entries/from-catalog-all", "POST", { mode: "import" });
-    box.textContent = `${r.created.length} importiert · ${r.skipped.length} übersprungen · ${r.failed.length} fehlgeschlagen`;
-    if (r.failed.length) console.warn("Bulk-Import Fehler:", r.failed);
-    await refresh();
+    const url = "/api/teacher/gallery-entries/from-catalog-all";
+    const box = $("gallery-catalog-status"), plan = $("gallery-sync-plan");
+    plan.replaceChildren();
+    box.textContent = "Prüfe Katalog …";
+    const preview = await write(url, "POST", {preview:true});
+    const rows = Object.entries(preview.plan);
+    const count = key => rows.filter(([, item]) => item.action === key).length;
+    box.textContent = `${count("create")} neu · ${count("update")} aktualisieren · ${count("protected")} geschützt · ${count("unchanged")} unverändert`;
+    const labels = {create:"Veröffentlichen", update:"Aktualisieren", protected:"Geschützt"};
+    const fields = {title:"Titel", description:"Beschreibung", tags:"Tags", category:"Kategorie", license:"Lizenz", commit:"Projektdateien", learning:"Lernmaterial"};
+    const list = document.createElement("ul");
+    for (const [slug, item] of rows) {
+      if (item.action === "unchanged") continue;
+      const line = document.createElement("li");
+      const changes = item.fields?.map(field => fields[field]).join(", ");
+      line.textContent = `${labels[item.action]}: ${slug}${changes ? " – " + changes : ""}`;
+      list.append(line);
+    }
+    plan.append(list);
+    if (!count("create") && !count("update")) return;
+    const hint = document.createElement("p");
+    hint.textContent = "Neue Beispiele werden öffentlich. Eigene Kurztexte und Cover bleiben erhalten. Die bisherige Processing-Sammlung wird nach vollständigem Import ausgeblendet.";
+    plan.append(hint, button("Änderungen veröffentlichen", async () => {
+      plan.replaceChildren();
+      box.textContent = "Import läuft …";
+      try {
+        const result = await api(url, {method:"POST", body:JSON.stringify({revision:preview.revision}), timeoutMs:600000});
+        box.textContent = `${result.created.length} neu · ${result.updated.length} aktualisiert · ${result.skipped.length} übersprungen · ${result.failed.length} Fehler`;
+        for (const failure of result.failed) {
+          const line = document.createElement("p");
+          line.textContent = `${failure.name}: ${failure.error}`;
+          plan.append(line);
+        }
+        await refresh();
+      } catch (error) {
+        box.textContent = "Bitte den Abgleich erneut prüfen.";
+        throw error;
+      }
+    }, ""), button("Abbrechen", () => { plan.replaceChildren(); box.textContent = ""; }));
   }));
   $("gallery-create-form").addEventListener("submit", guarded(async e => {
     const f = e.target;

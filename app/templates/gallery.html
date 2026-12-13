@@ -2,13 +2,29 @@
 {% block title %}miniworlds Galerie{% endblock %}
 {% block scripts %}<script src="{{ static('/static/gallery.js') }}" defer></script>{% endblock %}
 {% block content %}
-<h1>Galerie</h1>
+<div class="gallery-intro">
+  <div><h1>Galerie</h1><p>Probiere ein Beispiel aus und programmiere deine eigene Variante.</p></div>
+  <a class="button secondary" href="#g-search">Alle Beispiele durchsuchen ↓</a>
+</div>
+<div id="g-discover" hidden>
+  <h2 id="g-trails-title">Lernpfade</h2>
+  <div id="g-trails" class="gallery-trails"></div>
+  <div id="g-picks" class="gallery-picks"></div>
+</div>
+<h2 id="g-heading">Alle Beispiele</h2>
 <form id="g-search" class="filter-bar gallery-filters" role="search" aria-label="Beispiele suchen">
   <label class="gallery-search">Suche <input id="g-q" type="search" placeholder="Titel, Thema oder Niveau" maxlength="100"></label>
   <div class="gallery-selects">
-    <label>Kategorie <select id="g-category"><option value="">Alle</option></select></label>
+    <label>Niveau <select id="g-level"><option value="">Alle</option><option value="leicht">Leicht</option><option value="mittel">Mittel</option><option value="schwer">Schwer</option></select></label>
+    <label>Thema <select id="g-topic"><option value="">Alle</option></select></label>
+    <label>Programmierstil <select id="g-category"><option value="">Alle</option></select></label>
+    <label>Art <select id="g-kind"><option value="">Alle</option><option value="spiel">Spiel</option><option value="simulation">Simulation</option><option value="zeichnung">Zeichnung</option><option value="grundlagen">Grundlagen</option></select></label>
+    <label>Bedienung <select id="g-control"><option value="">Alle</option><option value="tastatur">Tastatur</option><option value="maus">Maus</option><option value="keine">Ohne Eingabe</option></select></label>
+    <label>Lernpfad <select id="g-trail"><option value="">Alle</option></select></label>
+  </div>
+  <div class="gallery-order">
     <label>Quelle <select id="g-source"><option value="">Alle</option><option value="snapshot">Community</option><option value="github">GitHub</option></select></label>
-    <label>Sortierung <select id="g-sort"><option value="newest">Neueste</option><option value="featured">Empfohlen</option><option value="title">Titel A–Z</option></select></label>
+    <label>Sortierung <select id="g-sort"><option value="featured">Empfohlen</option><option value="newest">Neueste</option><option value="title">Titel A–Z</option></select></label>
   </div>
 </form>
 <div class="gallery-result-bar">

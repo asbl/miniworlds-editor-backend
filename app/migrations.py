@@ -135,6 +135,7 @@ def migrate(engine) -> None:
         "template_codes": {"reusable": "BOOLEAN NOT NULL DEFAULT 0",
                            "workspace_id": "INTEGER REFERENCES workspaces(id) ON DELETE SET NULL"},
         "gallery_entries": {
+            "catalog_data": "JSON",
             "short_description": "VARCHAR(300) NOT NULL DEFAULT ''",
             "screenshot": "BLOB",
             "screenshot_mime": "VARCHAR(64) NOT NULL DEFAULT ''",
