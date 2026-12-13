@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 import secrets
@@ -84,6 +85,7 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         "short_description": summary,
         "category": e.category,
         "tags": tags,
+        "learning": (e.catalog_data or {}).get("learning", {}),
         "source_type": e.source_type,
         "mode": e.mode,
         "repo_url": e.repo_url,
@@ -132,12 +134,58 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
 # ---------- Öffentlich ----------
 
 
+def _discovery(db: Session, settings: Settings) -> dict:
+    rows = db.query(
+        GalleryEntry.slug, GalleryEntry.title, GalleryEntry.tags, GalleryEntry.featured, GalleryEntry.sort_order,
+        GalleryEntry.catalog_data, GalleryEntry.cover_asset_id, GalleryEntry.screenshot_at,
+        GalleryEntry.cover.is_not(None).label("custom_cover"),
+    ).join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
+        GalleryEntry.status == "published", Snapshot.active.is_(True),
+        GalleryEntry.slug != PROCESSING_COLLECTION_SLUG,
+    ).order_by(GalleryEntry.created_at.desc(), GalleryEntry.id.desc()).all()
+    topics, trails, picks = set(), {}, {}
+    for row in rows:
+        topics.update(row.tags.split(","))
+        learning = (row.catalog_data or {}).get("learning", {})
+        if trail := learning.get("trail"):
+            trails[trail] = trails.get(trail, 0) + 1
+        picks[row.slug] = {
+            "title": row.title,
+            "url": settings.base_url.rstrip("/") + "/player?" + urlencode({"public": row.slug}),
+            "image": f"/api/gallery/{row.slug}/cover" if row.cover_asset_id or row.screenshot_at or row.custom_cover else None,
+        }
+    groups = []
+    featured = sorted((row for row in rows if row.featured), key=lambda row: row.sort_order)
+    if featured:
+        groups.append({"title": "Empfohlen", "items": [picks[row.slug] for row in featured[:4]]})
+    for title, names in (
+        ("Hier anfangen", ("objects-first-drawing", "processing-01", "processing-02", "processing-19-mousepos")),
+        ("Spiele entdecken", ("classes-first-jumpandrun", "objects-first-racing", "classes-first-rpg", "objects-first-asteroids")),
+        ("Kreativ programmieren", ("objects-first-solar", "processing-15-house2", "processing-39-random-rectangle", "processing-53-edge-detection")),
+        ("Physik ausprobieren", ("objects-first-geometry-soccer", "objects-first-crazy-machines", "classes-first-angry")),
+        ("Programmieren mit Klassen", ("classes-first-maze", "classes-first-pong", "classes-first-hex-catan", "classes-first-survivors")),
+    ):
+        items = [picks[slug] for name in names if (slug := "miniworlds-ex-" + name) in picks]
+        if items:
+            groups.append({"title": title, "items": items})
+    if picks:
+        groups.append({"title": "Neu hinzugekommen", "items": list(picks.values())[:4]})
+    return {"topics": sorted(topics - {"", "leicht", "mittel", "schwer", "objects_first", "classes_first"}),
+            "trails": trails, "groups": groups}
+
+
 @router.get("/api/gallery")
 def public_gallery(
     request: Request,
     q: str = "",
     category: str = "",
     source: str = "",
+    topic: str = "",
+    level: str = "",
+    kind: str = "",
+    control: str = "",
+    trail: str = "",
+    discover: bool = False,
     sort: str = "newest",
     limit: int = 50,
     offset: int = 0,
@@ -145,6 +193,18 @@ def public_gallery(
     settings: Settings = Depends(get_settings),
 ):
     query = db.query(GalleryEntry).filter_by(status="published")
+    for tag in (topic, level):
+        if tag:
+            query = query.filter(("," + GalleryEntry.tags + ",").contains(f",{tag[:32]},", autoescape=True))
+    learning = GalleryEntry.catalog_data["learning"]
+    if kind:
+        query = query.filter(learning["kind"].as_string() == kind)
+    if control:
+        choices = [control, "beide"] if control in ("maus", "tastatur") else [control]
+        query = query.filter(learning["control"].as_string().in_(choices))
+    if trail:
+        query = query.join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
+            Snapshot.active.is_(True), learning["trail"].as_string() == trail[:80])
     for term in q.strip()[:100].split():
         query = query.filter(
             GalleryEntry.title.contains(term, autoescape=True)
@@ -165,7 +225,9 @@ def public_gallery(
     if source in ("snapshot", "github"):
         query = query.filter_by(source_type=source)
     total = query.count()
-    if sort == "title":
+    if trail:
+        query = query.order_by(learning["step"].as_integer())
+    elif sort == "title":
         query = query.order_by(GalleryEntry.title.asc())
     elif sort == "featured":
         query = query.order_by(GalleryEntry.featured.desc(), GalleryEntry.sort_order.asc(), GalleryEntry.created_at.desc())
@@ -175,7 +237,10 @@ def public_gallery(
     categories = {r[0] for r in db.query(GalleryEntry.category).filter_by(status="published").distinct().all() if r[0]}
     if db.query(GalleryEntry.id).filter_by(status="published").filter(processing_objects).first():
         categories.add("objects_first")
-    return {"entries": [_serialize(db, e, settings, public=True) for e in rows], "total": total, "categories": sorted(categories)}
+    result = {"entries": [_serialize(db, e, settings, public=True) for e in rows], "total": total, "categories": sorted(categories)}
+    if discover:
+        result["discovery"] = _discovery(db, settings)
+    return result
 
 
 @router.get("/api/gallery/{slug}")
@@ -270,7 +335,10 @@ class CreateIn(BaseModel):
 def _checked_out_example(settings: Settings, url: str, commit: str):
     directory = temp_clone_dir(settings)
     try:
-        yield directory, clone_checkout(url, directory, commit, settings)
+        actual = clone_checkout(url, directory, commit, settings)
+        if actual != commit:
+            raise HTTPException(409, "Der angeforderte Commit ist nicht verfügbar")
+        yield directory, actual
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -347,21 +415,100 @@ class FromCatalogIn(BaseModel):
 class BulkIn(BaseModel):
     mode: str = "import"
     limit: int = 500
+    preview: bool = False
+    revision: str | None = None
+
+
+CATALOG_FIELDS = ("title", "description", "tags", "category", "license")
+
+
+def _catalog_data(item: dict) -> dict:
+    return {key: item[key] for key in (*CATALOG_FIELDS, "learning")}
+
+
+def _catalog_action(entry: GalleryEntry | None, item: dict, teacher_id: int) -> dict:
+    if not entry:
+        return {"action": "create"}
+    if (entry.published_by != teacher_id or entry.source_type != "github" or entry.mode != "import"
+            or entry.repo_url != item["repo_url"] or (entry.repo_path or "") != item["repo_path"]
+            or not entry.snapshot_id or not entry.import_project_id or entry.status != "published"):
+        return {"action": "protected"}
+    baseline = entry.catalog_data
+    if baseline is None:
+        placeholder = f"Beispiel „{entry.title}“ (Kategorie {entry.category}) aus miniworlds_examples"
+        if entry.description != placeholder or entry.category != item["category"]:
+            return {"action": "protected"}
+        baseline = {"title": entry.title, "description": placeholder, "tags": "", "category": entry.category}
+        if entry.license in ("", "siehe LICENSE.md im Repo", "CC BY-NC"):
+            baseline["license"] = entry.license
+    fields = [key for key in CATALOG_FIELDS if item[key] and getattr(entry, key) == baseline.get(key)
+              and getattr(entry, key) != item[key]]
+    if entry.commit_sha != item["commit"]:
+        fields.append("commit")
+    if item["learning"] != baseline.get("learning", {}):
+        fields.append("learning")
+    if not fields and entry.catalog_data == _catalog_data(item):
+        return {"action": "unchanged"}
+    return {"action": "update", "fields": fields, "previous": entry.commit_sha}
+
+
+def _update_catalog_entry(db: Session, settings: Settings, entry: GalleryEntry, item: dict, fields: list[str], checkout) -> None:
+    for key in fields:
+        if key in CATALOG_FIELDS:
+            setattr(entry, key, item[key])
+    if checkout:
+        snapshot = db.get(Snapshot, entry.snapshot_id)
+        project = db.get(Project, entry.import_project_id)
+        if not snapshot or not snapshot.active or not project or snapshot.project_id != project.id:
+            raise HTTPException(409, "Kein aktives Importprojekt")
+        example = read_example(checkout[0], entry.repo_path, settings)
+        changed = diff_manifests(entry.files_manifest, example.manifest)
+        if changed or "license" in fields:
+            refreeze_snapshot(db, settings, snapshot, project, example, entry.repo_url, entry.license)
+            entry.cover_asset_id = first_image_asset_id(snapshot)
+            if changed:
+                entry.screenshot, entry.screenshot_mime, entry.screenshot_at = None, "", None
+        entry.commit_sha = item["commit"]
+        entry.files_manifest = json.dumps(example.manifest, ensure_ascii=False)
+    entry.catalog_data = _catalog_data(item)
 
 
 @teacher_router.post("/from-catalog-all")
 def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Depends(require_teacher), db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
-    """Importiert alle Katalog-Beispiele auf einmal (idempotent: vorhandene Slugs werden übersprungen)."""
+    """Standard: nur neue Slugs. Änderungen erfordern die Revision einer aktuellen Vorschau."""
     if body.mode not in ("import", "link"):
         raise HTTPException(400, "mode: import oder link")
-    examples = fetch_catalog(settings)
-    created, skipped, failed = [], [], []
+    syncing = body.preview or body.revision is not None
+    if syncing and (body.mode != "import" or body.limit != 500):
+        raise HTTPException(400, "Abgleich nur für den vollständigen Import")
+    if not request.app.state.rate_limiter.allow(f"gallery-catalog:{teacher.id}", 30, 3600):
+        raise HTTPException(429, "Katalog zu oft abgerufen")
+    examples = fetch_catalog(settings, strict=True)
+    plan = {}
+    if syncing:
+        for item in examples:
+            slug = slugify(item["name"])
+            if not slug or slug in plan:
+                raise HTTPException(409, "Ungültiger oder doppelter Katalog-Slug")
+            entry = db.query(GalleryEntry).filter_by(slug=slug).first()
+            plan[slug] = _catalog_action(entry, item, teacher.id)
+        revision = hashlib.sha256(json.dumps([teacher.id, examples, plan], sort_keys=True).encode()).hexdigest()
+        if body.preview:
+            return {"plan": plan, "revision": revision}
+        if body.revision != revision:
+            raise HTTPException(409, "Katalog oder Galerie geändert. Bitte Vorschau neu laden.")
+    created, updated, skipped, failed = [], [], [], []
     with ExitStack() as stack:
         checkouts: dict[tuple[str, str], tuple[Path, str] | HTTPException] = {}
         for item in examples[: max(1, min(body.limit, 500))]:
             slug = slugify(item["name"])
             with _import_lock(settings):
-                if slug and db.query(GalleryEntry).filter_by(slug=slug).first():
+                entry = db.query(GalleryEntry).populate_existing().filter_by(slug=slug).first()
+                action = _catalog_action(entry, item, teacher.id) if syncing else None
+                if syncing and plan[slug] != action:
+                    failed.append({"name": item["name"], "error": "Seit der Vorschau geändert"})
+                    continue
+                if entry and (not syncing or action["action"] != "update"):
                     skipped.append(item["name"])
                     continue
                 if not request.app.state.rate_limiter.allow(f"gallery-import:{teacher.id}", settings.gallery_imports_per_hour, 3600):
@@ -369,7 +516,8 @@ def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Dep
                     break
                 try:
                     checkout = None
-                    if body.mode == "import" and item["repo_path"]:
+                    needs_checkout = entry and ("commit" in action["fields"] or "license" in action["fields"])
+                    if needs_checkout or (not entry and body.mode == "import" and item["repo_path"]):
                         key = (item["repo_url"], item["commit"])
                         if key not in checkouts:
                             try:
@@ -379,6 +527,13 @@ def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Dep
                         checkout = checkouts[key]
                         if isinstance(checkout, HTTPException):
                             raise checkout
+                    if entry:
+                        _update_catalog_entry(db, settings, entry, item, action["fields"], checkout)
+                        log_audit(db, "teacher", f"user:{teacher.id}", "gallery_synced", target=f"gallery:{entry.id}",
+                                  meta={"slug": slug, "fields": action["fields"], "commit": item["commit"]})
+                        db.commit()
+                        updated.append(slug)
+                        continue
                     body_in = CreateIn(
                         mode=body.mode, repo_url=item["repo_url"], commit_sha=item["commit"],
                         slug=slug or None, title=item["title"] or None, description=item["description"] or None,
@@ -388,6 +543,7 @@ def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Dep
                         db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=item["repo_path"],
                         commit_sha=item["commit"], name_hint=item["name"], checkout=checkout,
                     )
+                    entry.catalog_data = _catalog_data(item)
                     db.commit()
                     created.append({"slug": entry.slug, "title": entry.title})
                 except HTTPException as exc:
@@ -396,9 +552,9 @@ def gallery_from_catalog_all(body: BulkIn, request: Request, teacher: User = Dep
     if body.mode == "import":
         _hide_replaced_processing_collection(db, teacher, examples)
     log_audit(db, "teacher", f"user:{teacher.id}", "gallery_bulk_imported",
-              meta={"mode": body.mode, "created": len(created), "skipped": len(skipped), "failed": len(failed)})
+              meta={"mode": body.mode, "created": len(created), "updated": len(updated), "skipped": len(skipped), "failed": len(failed)})
     db.commit()
-    return {"created": created, "skipped": skipped, "failed": failed}
+    return {"created": created, "updated": updated, "skipped": skipped, "failed": failed}
 
 
 def _hide_replaced_processing_collection(db: Session, teacher: User, examples: list[dict]) -> None:
@@ -439,6 +595,7 @@ def gallery_from_catalog(body: FromCatalogIn, request: Request, teacher: User = 
                        license=item["license"] or None, tags=item["tags"] or None)
     with _import_lock(settings):
         entry = _create_github_entry(db, settings, teacher, body_in, repo_url=item["repo_url"], repo_path=item["repo_path"], commit_sha=item["commit"], name_hint=item["name"])
+        entry.catalog_data = _catalog_data(item)
         # Der Commit gehört in den Import-Lock: sonst können zwei Imports mit
         # gleichem Slug beide Dateien schreiben, bevor der zweite scheitert.
         try:

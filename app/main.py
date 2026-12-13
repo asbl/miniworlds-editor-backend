@@ -77,7 +77,7 @@ def _is_gallery_import(path: str, method: str) -> bool:
         return False
     path = path.rstrip("/") or "/"  # Redirects mit trailing slash kurz nicht exklusiv sperren
     prefix = "/api/teacher/gallery-entries"
-    return path in {prefix, f"{prefix}/from-catalog"} or bool(re.fullmatch(rf"{prefix}/\d+/refresh", path))
+    return path in {prefix, f"{prefix}/from-catalog", f"{prefix}/from-catalog-all"} or bool(re.fullmatch(rf"{prefix}/\d+/refresh", path))
 
 
 def create_app(settings: Settings | None = None, enable_yearly_task: bool = True) -> FastAPI:

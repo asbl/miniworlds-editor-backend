@@ -36,12 +36,14 @@
     }
 
     const externalSignal = opts.signal;
+    const timeoutMs = opts.timeoutMs || REQUEST_TIMEOUT_MS;
+    delete opts.timeoutMs;
     delete opts.signal;
     let controller = null, timer = 0;
     if (typeof AbortController !== "undefined") {
       controller = new AbortController();
       opts.signal = controller.signal;
-      timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      timer = setTimeout(() => controller.abort(), timeoutMs);
       if (externalSignal) {
         if (externalSignal.aborted) controller.abort();
         else externalSignal.addEventListener("abort", () => controller.abort(), { once: true });

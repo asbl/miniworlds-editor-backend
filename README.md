@@ -208,9 +208,30 @@ have no snapshot and therefore no play/edit buttons.
 Processing shares a single source repository. Each catalog entry selects one sketch with
 `repo_path` and is shown under both Processing and Objects First. A complete bulk import
 hides the previous collection entry owned by the importing teacher once its replacement
-sketches are published. To refresh existing examples from GitHub after an example release,
-use the existing Refresh action. Imported projects use `cover.png` when provided, and
+sketches are published. Imported projects use `cover.png` when provided, and
 Processing sketches import the matching image from `covers/`.
+
+### Catalog sync and learning paths
+
+After deploying the backend and releasing the examples, use **Galerie → Katalog abgleichen**
+as the original publisher. `POST /api/teacher/gallery-entries/from-catalog-all` with
+`{"preview":true}` returns a read-only plan and a revision. Submit `{"revision":"…"}` to
+apply it; HTTP 409 means the plan is stale. Without either field the API remains create-only.
+The sync uses catalog commits, not the current branch head. The separate Refresh action
+still follows HEAD. Each successful import is committed separately; retry partial failures
+with a new preview. The normal per-teacher import limit applies.
+
+`catalog_data` stores the last imported metadata. Sync updates fields that still match
+that baseline. Legacy entries are only adopted when their repository, path, owner, slug,
+category and generated placeholder match. Custom short descriptions, cover uploads,
+moderation, sort order and featured flags are not replaced. Hidden, unrelated, link-only
+and community entries are skipped; removing an item from the catalog does not delete it.
+
+`GET /api/gallery?discover=true` adds curated groups, topics and available trails.
+`level`, `topic`, `kind`, `control` and `trail` combine with the existing search parameters.
+Trail results follow step order. The player remembers completed challenges locally by
+slug and task text. Editor ZIPs include the challenges in `miniworlds.json` unless the
+project already has editor metadata. Browser progress and editor copies are independent.
 
 ## Datenbank und Sperren
 

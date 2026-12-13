@@ -385,6 +385,95 @@ def test_bulk_from_catalog_idempotent(gclient, gteacher, tmp_path, gsettings):
     assert gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "egal"}, headers={"X-CSRF-Token": gteacher}).status_code == 400
 
 
+def test_catalog_sync_and_learning(gclient, gteacher, gsettings, tmp_path):
+    url = make_repo(tmp_path)
+    repo = tmp_path / "exrepo"
+    catalog = tmp_path / "catalog.json"
+    gsettings.gallery_catalog_url = catalog.as_uri()
+    endpoint = "/api/teacher/gallery-entries/from-catalog-all"
+    headers = {"X-CSRF-Token": gteacher}
+    tasks = ["Ändere die Farbe.", "Zeichne zwei Kreise.", "Bewege die Kreise."]
+
+    def publish(title):
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        catalog.write_text(json.dumps({"examples": [
+            {"name": f"demo-{step}", "title": f"{title} {step}", "repo_url": url, "commit": sha,
+             "description": "Zeichnen", "tags": ["grafik", "leicht"], "category": "objects_first", "license": "MIT",
+             "learning": {"trail": "Los geht’s", "step": step, "kind": "zeichnung", "control": "beide", "challenges": tasks}}
+            for step in (2, 1)]}))
+
+    def preview():
+        return gclient.post(endpoint, json={"preview": True}, headers=headers).json()
+
+    def sync(plan):
+        return gclient.post(endpoint, json={"revision": plan["revision"]}, headers=headers)
+
+    publish("Welt")
+    plan = preview()
+    assert plan["plan"]["demo-1"]["action"] == "create"
+    assert gclient.get("/api/gallery").json()["total"] == 0
+    assert len(sync(plan).json()["created"]) == 2
+    assert sync(plan).status_code == 409
+    found = gclient.get("/api/gallery", params={"discover": True, "level": "leicht", "topic": "grafik",
+                        "kind": "zeichnung", "control": "maus", "trail": "Los geht’s"}).json()
+    assert [entry["title"] for entry in found["entries"]] == ["Welt 1", "Welt 2"]
+    assert found["discovery"]["trails"] == {"Los geht’s": 2}
+    assert found["discovery"]["topics"] == ["grafik"]
+    for filters in ("level=mittel", "topic=rafik", "control=keine", "kind=spiel"):
+        assert gclient.get("/api/gallery?" + filters).json()["total"] == 0
+    player = gclient.get("/player?public=demo-1").text
+    assert "Weiter: Welt 2" in player and tasks[0] in player
+    assert "← Welt 1" in gclient.get("/player?public=demo-2").text
+    archive = zipfile.ZipFile(io.BytesIO(gclient.get("/api/public/demo-1/zip").content))
+    assert json.loads(archive.read("miniworlds.json"))["tasks"] == tasks
+    assert preview()["plan"]["demo-1"]["action"] == "unchanged"
+    eid = found["entries"][0]["id"]
+    path = f"/api/teacher/gallery-entries/{eid}"
+    assert gclient.patch(path, json={"title": "Mein Titel", "featured": True}, headers=headers).is_success
+    assert gclient.post(path + "/cover", files={"file": ("cover.png", PNG, "image/png")}, headers=headers).is_success
+    publish("Neuer Titel")
+    stale = preview()
+    assert "title" not in stale["plan"]["demo-1"]["fields"]
+    assert stale["plan"]["demo-2"]["fields"] == ["title"]
+    (repo / "main.py").write_text("print(42)\n")
+    _git(repo, "commit", "-am", "change")
+    publish("Neuer Titel")
+    assert sync(stale).status_code == 409
+    result = sync(preview()).json()
+    assert len(result["updated"]) == 2 and not result["failed"]
+    assert gclient.get("/api/public/demo-1").json()["save"]["source"] == "print(42)\n"
+    first = gclient.get("/api/gallery/demo-1").json()["entry"]
+    assert first["title"] == "Mein Titel" and first["featured"]
+    assert gclient.get(first["preview_url"]).content == PNG
+    assert gclient.get("/api/gallery/demo-2").json()["entry"]["title"] == "Neuer Titel 2"
+    assert not sync(preview()).json()["updated"]
+    assert gclient.post(path + "/hide", headers=headers).is_success
+    assert preview()["plan"]["demo-1"]["action"] == "protected"
+    assert "Mein Titel" not in gclient.get("/player?public=demo-2").text
+    headers["X-CSRF-Token"] = make_teacher(gclient, email="andere@schule.de")
+    assert preview()["plan"]["demo-2"]["action"] == "protected"
+    catalog.write_text(json.dumps({"examples": [{"name": "unvollstaendig"}]}))
+    assert gclient.post(endpoint, json={"preview": True}, headers=headers).status_code == 502
+
+
+def test_catalog_adopts_legacy_placeholders_only(gclient, gteacher, gsettings, tmp_path):
+    url = make_repo(tmp_path)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tmp_path / "exrepo", text=True).strip()
+    catalog = tmp_path / "catalog.json"
+    catalog.write_text(json.dumps({"examples": [
+        {"name": slug, "repo_url": url, "commit": sha, "category": "test", "title": "Neu", "tags": ["leicht"]}
+        for slug in ("manuell", "katalog")]}))
+    gsettings.gallery_catalog_url = catalog.as_uri()
+    for slug, text in (("manuell", "Mein Text"), ("katalog", "Beispiel „Alt“ (Kategorie test) aus miniworlds_examples")):
+        assert post_entry(gclient, gteacher, url, title="Alt", slug=slug, category="test", description=text).is_success
+    endpoint = "/api/teacher/gallery-entries/from-catalog-all"
+    headers = {"X-CSRF-Token": gteacher}
+    plan = gclient.post(endpoint, json={"preview": True}, headers=headers).json()
+    assert plan["plan"]["manuell"]["action"] == "protected"
+    assert gclient.post(endpoint, json={"revision": plan["revision"]}, headers=headers).json()["updated"] == ["katalog"]
+    assert gclient.get("/api/gallery/katalog").json()["entry"]["tags"] == ["leicht"]
+
+
 def test_launch_page_and_gallery_html(gclient, gsettings):
     gsettings.base_url = "https://backend.editor.opencoding.de"
     r = gclient.get("/", headers={"host": "miniworlds.opencoding.de"})

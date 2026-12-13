@@ -383,7 +383,28 @@ def first_image_asset_id(snap: Snapshot) -> int | None:
     return None
 
 
-def fetch_catalog(settings: Settings) -> list[dict]:
+def learning_data(value: object) -> dict:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError
+    challenges = value.get("challenges")
+    if not isinstance(challenges, list) or len(challenges) != 3 or not all(
+        isinstance(text, str) and text.strip() and len(text) <= 240 for text in challenges
+    ):
+        raise ValueError
+    if value.get("kind") not in ("spiel", "simulation", "zeichnung", "grundlagen") or value.get("control") not in ("maus", "tastatur", "beide", "keine"):
+        raise ValueError
+    result = {key: value[key] for key in ("kind", "control", "challenges")}
+    if "trail" in value or "step" in value:
+        trail, step = value.get("trail"), value.get("step")
+        if not isinstance(trail, str) or not trail.strip() or len(trail) > 80 or type(step) is not int or not 1 <= step <= 500:
+            raise ValueError
+        result.update(trail=trail, step=step)
+    return result
+
+
+def fetch_catalog(settings: Settings, *, strict: bool = False) -> list[dict]:
     """Lädt gallery.json aus dem Meta-Repository (Katalog der Submodule)."""
     url = settings.gallery_catalog_url
     if settings.gallery_allow_file_urls and url.startswith("file://"):
@@ -420,6 +441,7 @@ def fetch_catalog(settings: Settings) -> list[dict]:
                 "category": str(item.get("category", ""))[:64],
                 "path": str(item.get("path", ""))[:255],
                 "repo_path": str(item.get("repo_path") or "")[:255],
+                "learning": learning_data(item.get("learning")),
                 "tags": ",".join(tag[:32] for tag in item.get("tags", []) if isinstance(tag, str))[:255],
                 "repo_url": repo_url,
                 "commit": commit,
@@ -429,6 +451,8 @@ def fetch_catalog(settings: Settings) -> list[dict]:
             })
         except (KeyError, TypeError, ValueError, HTTPException):
             continue  # defekte Katalogeinträge werden einzeln übersprungen
+    if strict and (not out or len(out) != len(examples)):
+        raise HTTPException(502, "Katalog unvollständig oder ungültig. Kein Sammelimport durchgeführt.")
     return out
 
 

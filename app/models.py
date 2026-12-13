@@ -326,6 +326,7 @@ class GalleryEntry(Base):
     repo_path: Mapped[str | None] = mapped_column(String(255))
     commit_sha: Mapped[str | None] = mapped_column(String(64))
     files_manifest: Mapped[str] = mapped_column(Text, default="")  # JSON: Pfad -> sha256
+    catalog_data: Mapped[dict | None] = mapped_column(JSON)
     author_alias: Mapped[str] = mapped_column(String(128), default="")
     license: Mapped[str] = mapped_column(String(64), default="")
     status: Mapped[str] = mapped_column(String(16), default="published", index=True)  # published | hidden
