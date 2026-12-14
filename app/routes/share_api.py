@@ -453,12 +453,8 @@ def public_zip(slug: str, request: Request, db: Session = Depends(get_db), setti
         raise HTTPException(429, "Zu viele ZIP-Anfragen — bitte kurz warten")
     payload = public_payload(slug, db)  # 404, solange nicht öffentlich; ergänzt die Dateinamen der Medien
     snap = _active_snapshot(db, slug)
-    entry = db.query(GalleryEntry).filter_by(slug=slug, snapshot_id=snap.id, status="published").first()
-    learning = (entry.catalog_data or {}).get("learning", {}) if entry else {}
-    files = (payload.get("save") or {}).get("files")
-    if learning and files is not None and not {"miniworlds.json", "greenfoot.json"}.intersection(files):
-        metadata = {"journal": [], "tasks": learning["challenges"], "tasksDone": {}}
-        files["miniworlds.json"] = base64.b64encode(json.dumps(metadata, ensure_ascii=False).encode()).decode()
+    # Keine Aufgaben aus dem Katalog ergänzen: Aufgaben liegen im Beispiel selbst
+    # (miniworlds.json) oder kommen aus dem Editor.
     media = []
     for item in payload.get("media", []):
         if item.get("content"):

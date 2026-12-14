@@ -206,23 +206,14 @@ def player_page(request: Request, settings: Settings = Depends(get_settings), db
             return RedirectResponse(settings.base_url.rstrip("/") + "/player?" + request.url.query, status_code=307)
         gallery_url = settings.gallery_url.rstrip("/")
         editor = settings.editor_url.rstrip("/") + "/?" + urlencode({"embed": "1", "player": "1"})
-        from ..models import GalleryEntry, Snapshot
+        from ..models import GalleryEntry
         entry = db.query(GalleryEntry).filter_by(slug=slug, status="published").first()
-        learning = (entry.catalog_data or {}).get("learning", {}) if entry else {}
-        navigation = None
-        if trail := learning.get("trail"):
-            data = GalleryEntry.catalog_data["learning"]
-            steps = db.query(GalleryEntry.slug, GalleryEntry.title).join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
-                GalleryEntry.status == "published", Snapshot.active.is_(True), data["trail"].as_string() == trail,
-            ).order_by(data["step"].as_integer()).all()
-            navigation = {"url": gallery_url + "/?" + urlencode({"trail": trail}), "steps": steps}
         title = entry.title if entry else public_project.get("title") or slug
         zip_url = f"{settings.base_url.rstrip('/')}/api/public/{quote(slug, safe='')}/zip"
         edit_url = settings.editor_url.rstrip("/") + "/?" + urlencode({"zip": zip_url, "name": title})
         return TEMPLATES.TemplateResponse(request, "gallery_player.html", {
             "page": "gallery-player", "editor_url": editor, "endpoint": endpoint,
             "title": title, "gallery_url": gallery_url, "edit_url": edit_url,
-            "learning": learning, "navigation": navigation, "slug": slug,
         })
     if endpoint is None:
         return RedirectResponse(settings.editor_url, status_code=307)

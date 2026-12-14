@@ -39,6 +39,7 @@ from ..gallery_import import (
     validate_repo_url,
 )
 from ..gallery_summary import short_description, uses_keyboard
+from ..gallery_compare import public_comparison
 from ..models import GalleryEntry, Project, Snapshot, User, utcnow
 from ..services import ALLOWED_MEDIA, check_media_head, delete_project_cascade, snapshot_media_dir
 
@@ -77,6 +78,9 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
     tags = [t for t in (e.tags or "").split(",") if t]
     summary = short_description(e.short_description, e.description, snap if live else None)
     has_repo_cover = bool(e.cover_asset_id and "cover.png" in manifest)
+    learning = (e.catalog_data or {}).get("learning")
+    if not isinstance(learning, dict):
+        learning = {}
     d = {
         "id": e.id,
         "slug": e.slug,
@@ -85,7 +89,7 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
         "short_description": summary,
         "category": e.category,
         "tags": tags,
-        "learning": (e.catalog_data or {}).get("learning", {}),
+        "learning": {key: value for key, value in learning.items() if key in ("kind", "control")},
         "source_type": e.source_type,
         "mode": e.mode,
         "repo_url": e.repo_url,
@@ -137,18 +141,15 @@ def _serialize(db: Session, e: GalleryEntry, settings: Settings, detail: bool = 
 def _discovery(db: Session, settings: Settings) -> dict:
     rows = db.query(
         GalleryEntry.slug, GalleryEntry.title, GalleryEntry.tags, GalleryEntry.featured, GalleryEntry.sort_order,
-        GalleryEntry.catalog_data, GalleryEntry.cover_asset_id, GalleryEntry.screenshot_at,
+        GalleryEntry.cover_asset_id, GalleryEntry.screenshot_at,
         GalleryEntry.cover.is_not(None).label("custom_cover"),
     ).join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
         GalleryEntry.status == "published", Snapshot.active.is_(True),
         GalleryEntry.slug != PROCESSING_COLLECTION_SLUG,
     ).order_by(GalleryEntry.created_at.desc(), GalleryEntry.id.desc()).all()
-    topics, trails, picks = set(), {}, {}
+    topics, picks = set(), {}
     for row in rows:
         topics.update(row.tags.split(","))
-        learning = (row.catalog_data or {}).get("learning", {})
-        if trail := learning.get("trail"):
-            trails[trail] = trails.get(trail, 0) + 1
         picks[row.slug] = {
             "title": row.title,
             "url": settings.base_url.rstrip("/") + "/player?" + urlencode({"public": row.slug}),
@@ -171,7 +172,7 @@ def _discovery(db: Session, settings: Settings) -> dict:
     if picks:
         groups.append({"title": "Neu hinzugekommen", "items": list(picks.values())[:4]})
     return {"topics": sorted(topics - {"", "leicht", "mittel", "schwer", "objects_first", "classes_first"}),
-            "trails": trails, "groups": groups}
+            "groups": groups}
 
 
 @router.get("/api/gallery")
@@ -184,7 +185,6 @@ def public_gallery(
     level: str = "",
     kind: str = "",
     control: str = "",
-    trail: str = "",
     discover: bool = False,
     sort: str = "newest",
     limit: int = 50,
@@ -202,9 +202,6 @@ def public_gallery(
     if control:
         choices = [control, "beide"] if control in ("maus", "tastatur") else [control]
         query = query.filter(learning["control"].as_string().in_(choices))
-    if trail:
-        query = query.join(Snapshot, GalleryEntry.snapshot_id == Snapshot.id).filter(
-            Snapshot.active.is_(True), learning["trail"].as_string() == trail[:80])
     for term in q.strip()[:100].split():
         query = query.filter(
             GalleryEntry.title.contains(term, autoescape=True)
@@ -225,9 +222,7 @@ def public_gallery(
     if source in ("snapshot", "github"):
         query = query.filter_by(source_type=source)
     total = query.count()
-    if trail:
-        query = query.order_by(learning["step"].as_integer())
-    elif sort == "title":
+    if sort == "title":
         query = query.order_by(GalleryEntry.title.asc())
     elif sort == "featured":
         query = query.order_by(GalleryEntry.featured.desc(), GalleryEntry.sort_order.asc(), GalleryEntry.created_at.desc())
@@ -249,6 +244,11 @@ def public_gallery_detail(slug: str, db: Session = Depends(get_db), settings: Se
     if not e:
         raise HTTPException(404, "Nicht in der Galerie")
     return {"entry": _serialize(db, e, settings, detail=True, public=True)}
+
+
+@router.get("/api/gallery/compare/{pair_id}")
+def gallery_compare(pair_id: str, db: Session = Depends(get_db)):
+    return public_comparison(db, pair_id)
 
 
 @router.get("/api/gallery/{slug}/cover")
@@ -423,7 +423,7 @@ CATALOG_FIELDS = ("title", "description", "tags", "category", "license")
 
 
 def _catalog_data(item: dict) -> dict:
-    return {key: item[key] for key in (*CATALOG_FIELDS, "learning")}
+    return {key: item[key] for key in (*CATALOG_FIELDS, "learning", "compare") if key in item}
 
 
 def _catalog_action(entry: GalleryEntry | None, item: dict, teacher_id: int) -> dict:
@@ -447,6 +447,8 @@ def _catalog_action(entry: GalleryEntry | None, item: dict, teacher_id: int) -> 
         fields.append("commit")
     if item["learning"] != baseline.get("learning", {}):
         fields.append("learning")
+    if item.get("compare") != baseline.get("compare"):
+        fields.append("compare")
     if not fields and entry.catalog_data == _catalog_data(item):
         return {"action": "unchanged"}
     return {"action": "update", "fields": fields, "previous": entry.commit_sha}

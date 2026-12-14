@@ -829,7 +829,7 @@
     const count = key => rows.filter(([, item]) => item.action === key).length;
     box.textContent = `${count("create")} neu · ${count("update")} aktualisieren · ${count("protected")} geschützt · ${count("unchanged")} unverändert`;
     const labels = {create:"Veröffentlichen", update:"Aktualisieren", protected:"Geschützt"};
-    const fields = {title:"Titel", description:"Beschreibung", tags:"Tags", category:"Kategorie", license:"Lizenz", commit:"Projektdateien", learning:"Lernmaterial"};
+    const fields = {title:"Titel", description:"Beschreibung", tags:"Tags", category:"Kategorie", license:"Lizenz", commit:"Projektdateien", learning:"Lernmaterial", compare:"Stilvergleich"};
     const list = document.createElement("ul");
     for (const [slug, item] of rows) {
       if (item.action === "unchanged") continue;

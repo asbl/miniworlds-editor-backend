@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from .config import Settings
+from .gallery_compare import bind_pairs
 from .editor_files import save_payload, valid_path
 from .models import GalleryEntry, MediaAsset, Project, Save, ShareRequest, Snapshot, User, utcnow
 from .security import encrypt_code, gen_code, hash_code
@@ -384,24 +385,18 @@ def first_image_asset_id(snap: Snapshot) -> int | None:
 
 
 def learning_data(value: object) -> dict:
+    """Nur Einstufung und Bedienung gehören in den Katalog.
+
+    Aufgaben (challenges) und Lernpfad-Angaben (trail/step) werden bewusst verworfen:
+    Aufgaben liegen ausschließlich im Beispiel selbst (miniworlds.json) oder im Editor.
+    """
     if value is None:
         return {}
     if not isinstance(value, dict):
         raise ValueError
-    challenges = value.get("challenges")
-    if not isinstance(challenges, list) or len(challenges) != 3 or not all(
-        isinstance(text, str) and text.strip() and len(text) <= 240 for text in challenges
-    ):
-        raise ValueError
     if value.get("kind") not in ("spiel", "simulation", "zeichnung", "grundlagen") or value.get("control") not in ("maus", "tastatur", "beide", "keine"):
         raise ValueError
-    result = {key: value[key] for key in ("kind", "control", "challenges")}
-    if "trail" in value or "step" in value:
-        trail, step = value.get("trail"), value.get("step")
-        if not isinstance(trail, str) or not trail.strip() or len(trail) > 80 or type(step) is not int or not 1 <= step <= 500:
-            raise ValueError
-        result.update(trail=trail, step=step)
-    return result
+    return {key: value[key] for key in ("kind", "control")}
 
 
 def fetch_catalog(settings: Settings, *, strict: bool = False) -> list[dict]:
@@ -453,6 +448,11 @@ def fetch_catalog(settings: Settings, *, strict: bool = False) -> list[dict]:
             continue  # defekte Katalogeinträge werden einzeln übersprungen
     if strict and (not out or len(out) != len(examples)):
         raise HTTPException(502, "Katalog unvollständig oder ungültig. Kein Sammelimport durchgeführt.")
+    if "compare" in doc:
+        try:
+            bind_pairs(doc["compare"], out, slugify)
+        except (KeyError, ValueError, TypeError):
+            raise HTTPException(502, "Ungültige Vergleichsdaten im Katalog") from None
     return out
 
 
