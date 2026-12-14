@@ -2,7 +2,6 @@
 {% block title %}{{ title }} · miniworlds{% endblock %}
 {% block scripts %}
 <script src="{{ static('/static/preview.js') }}" defer></script>
-{% if learning %}<script src="{{ static('/static/gallery-progress.js') }}" defer></script>{% endif %}
 {% endblock %}
 {% block content %}
 <div class="gallery-player-header">
@@ -12,32 +11,8 @@
   </div>
   {% if edit_url %}<a class="button secondary" href="{{ edit_url }}">Im Editor öffnen</a>{% endif %}
 </div>
-{% if navigation %}
-<nav class="gallery-steps" aria-label="Lernpfad">
-  {% for step in navigation.steps %}
-    {% if step.slug == slug %}
-      {% if not loop.first %}<a href="?public={{ loop.previtem.slug }}">← {{ loop.previtem.title }}</a>{% endif %}
-      <a href="{{ navigation.url }}">{{ learning.trail }} · {{ loop.index }} von {{ loop.length }}</a>
-      {% if not loop.last %}<a href="?public={{ loop.nextitem.slug }}">Weiter: {{ loop.nextitem.title }} →</a>{% endif %}
-    {% endif %}
-  {% endfor %}
-</nav>
-{% endif %}
 <p id="preview-status" role="status">Das Beispiel wird geladen …</p>
 <section id="preview-task"></section>
-<div{% if learning %} class="gallery-workbench"{% endif %}>
 <iframe id="editor-preview" title="{{ title }} im miniworlds-Player" data-endpoint="{{ endpoint }}" data-player="true"
         src="{{ editor_url }}" allow="fullscreen; autoplay" referrerpolicy="no-referrer"></iframe>
-{% if learning %}
-<section id="challenges" data-slug="{{ slug }}" aria-labelledby="challenge-heading">
-  <h2 id="challenge-heading">Probier es selbst</h2>
-  <p>Öffne eine eigene Kopie im Editor. Hake ab, was du geschafft hast.</p>
-  {% for task in learning.challenges %}
-    <label><input type="checkbox"><span><strong>{{ ['Leicht', 'Mittel', 'Schwer'][loop.index0] }}</strong>{{ task }}</span></label>
-  {% endfor %}
-  <p class="muted" id="challenge-status" role="status"></p>
-  <a class="button gallery-primary" href="{{ edit_url }}" target="_blank" rel="noopener">Selbst weiterprogrammieren ↗</a>
-</section>
-{% endif %}
-</div>
 {% endblock %}

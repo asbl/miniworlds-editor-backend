@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const defaults = { q: "", category: "", source: "", sort: "featured", topic: "", level: "", kind: "", control: "", trail: "" };
+  const defaults = { q: "", category: "", source: "", sort: "featured", topic: "", level: "", kind: "", control: "" };
   const fields = Object.fromEntries(Object.keys(defaults).map(key => [key, $("g-" + key)]));
   const controls = {maus:"Maus", tastatur:"Tastatur", beide:"Maus und Tastatur", keine:"Ohne Eingabe"};
   const topicLabel = value => value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
@@ -23,7 +23,7 @@
     for (const [key, field] of Object.entries(fields)) {
       let value = params.get(key) || defaults[key];
       if (key === "q" || key === "category") value = value.slice(0, key === "q" ? 100 : 64);
-      if (["category", "topic", "trail"].includes(key) && value && !Array.from(field.options).some(option => option.value === value)) {
+      if (["category", "topic"].includes(key) && value && !Array.from(field.options).some(option => option.value === value)) {
         field.add(new Option(categoryLabel(value), value));
       }
       field.value = value;
@@ -47,8 +47,7 @@
     if (url.href !== location.href) history[push ? "pushState" : "replaceState"](history.state, "", url);
     reset.hidden = !values.some(([key, value]) => value !== defaults[key]);
     discovery.hidden = !discovered || !reset.hidden;
-    fields.sort.parentElement.hidden = !!fields.trail.value;
-    $("g-heading").textContent = fields.trail.value || (reset.hidden ? "Alle Beispiele" : "Suchergebnisse");
+    $("g-heading").textContent = reset.hidden ? "Alle Beispiele" : "Suchergebnisse";
   }
 
   function choose(key, value) {
@@ -60,21 +59,13 @@
   }
 
   function showDiscovery(data) {
-    const trails = $("g-trails"), picks = $("g-picks");
-    for (const [select, values] of [[fields.trail, Object.keys(data.trails)], [fields.topic, data.topics]]) {
-      const selected = select.value;
-      if (selected && !values.includes(selected)) values.push(selected);
-      select.replaceChildren(new Option("Alle", ""), ...values.map(value => new Option(topicLabel(value), value)));
-      select.value = selected;
-    }
-    for (const [name, count] of Object.entries(data.trails).sort(([left], [right]) => left.localeCompare(right, "de"))) {
-      const button = element("button", "", "gallery-trail");
-      button.type = "button";
-      button.append(element("span", `${count} Schritte`), element("strong", name + " →"));
-      button.addEventListener("click", () => choose("trail", name));
-      trails.append(button);
-    }
-    $("g-trails-title").hidden = !trails.childElementCount;
+    const picks = $("g-picks");
+    const select = fields.topic;
+    const selected = select.value;
+    const values = [...data.topics];
+    if (selected && !values.includes(selected)) values.push(selected);
+    select.replaceChildren(new Option("Alle", ""), ...values.map(value => new Option(topicLabel(value), value)));
+    select.value = selected;
     for (const group of data.groups) {
       const list = element("div", "", "gallery-pick");
       list.append(element("h2", group.title));
@@ -207,12 +198,6 @@
     if (controls[learning.control]) meta.push(controls[learning.control]);
     else if (entry.uses_keyboard) meta.push("Tastatur");
     if (entry.author_alias) meta.push("von " + entry.author_alias);
-    if (learning.trail) {
-      const trail = element("button", `${learning.trail} · Schritt ${learning.step}`, "gallery-text-button");
-      trail.type = "button";
-      trail.addEventListener("click", () => choose("trail", learning.trail));
-      body.append(trail);
-    }
     body.append(element("p", meta.join(" · "), "muted"), element("h2", entry.title));
     if (entry.short_description) body.append(element("p", entry.short_description));
     const topics = element("div", "", "gallery-topics");
@@ -224,9 +209,6 @@
       topics.append(chip);
     }
     if (topics.childElementCount) body.append(topics);
-    if (learning.challenges && entry.player_url) {
-      body.append(link(entry.player_url + "#challenges", "3 Aufgaben zum Weiterprogrammieren", entry.title, "gallery-tasks-link"));
-    }
 
     const actions = element("div", "", "gallery-card-actions");
     if (entry.collection_query) {
@@ -235,11 +217,10 @@
       if (entry.player_url) actions.append(link(entry.player_url, "Starten", entry.title, "button gallery-primary"));
       if (entry.edit_url) actions.append(link(entry.edit_url, "Im Editor öffnen", entry.title, "button secondary", true));
     }
-    if (!entry.page_url && !entry.collection_query && entry.github_url) {
+    if (!entry.collection_query && entry.github_url) {
       actions.append(link(entry.github_url, "Auf GitHub ansehen", entry.title, "button gallery-primary", true));
     }
     const secondary = element("div", "", "gallery-card-links");
-    if (entry.page_url) secondary.append(link(entry.page_url, "Code ansehen", entry.title));
     const report = element("button", "Melden", "gallery-text-button");
     report.type = "button";
     report.setAttribute("aria-label", "Melden: " + entry.title);

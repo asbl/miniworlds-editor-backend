@@ -201,7 +201,9 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
         )
         # Öffentliche, read-only Galerie-Endpunkte dürfen kurz gecacht werden.
         path = request.url.path
-        if request.method == "GET" and (path == "/api/gallery" or (path.startswith("/api/gallery/") and not path.endswith("/report"))):
+        if path.startswith("/api/gallery/compare/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif request.method == "GET" and (path == "/api/gallery" or (path.startswith("/api/gallery/") and not path.endswith("/report"))):
             response.headers["Cache-Control"] = "public, max-age=60"
         elif path == "/gallery":
             response.headers["Cache-Control"] = "public, max-age=60"

@@ -211,7 +211,16 @@ hides the previous collection entry owned by the importing teacher once its repl
 sketches are published. Imported projects use `cover.png` when provided, and
 Processing sketches import the matching image from `covers/`.
 
-### Catalog sync and learning paths
+### Published style comparisons
+
+`GET /api/gallery/compare/flappy` returns the editorial questions and the two approved
+Python excerpts per question (`file`, one-based `line`, `code`). Run the catalog sync
+for both entries even when their commits are unchanged. Each entry stores the same
+pair definition and both pins in `catalog_data`. A partial sync, hidden or revoked
+partner, mismatched source or ambiguous anchor returns 404. Responses are not cached.
+Only frozen snapshot files are parsed; no code runs and no client path is accepted.
+
+### Catalog sync and editor tasks
 
 After deploying the backend and releasing the examples, use **Galerie → Katalog abgleichen**
 as the original publisher. `POST /api/teacher/gallery-entries/from-catalog-all` with
@@ -227,11 +236,12 @@ category and generated placeholder match. Custom short descriptions, cover uploa
 moderation, sort order and featured flags are not replaced. Hidden, unrelated, link-only
 and community entries are skipped; removing an item from the catalog does not delete it.
 
-`GET /api/gallery?discover=true` adds curated groups, topics and available trails.
-`level`, `topic`, `kind`, `control` and `trail` combine with the existing search parameters.
-Trail results follow step order. The player remembers completed challenges locally by
-slug and task text. Editor ZIPs include the challenges in `miniworlds.json` unless the
-project already has editor metadata. Browser progress and editor copies are independent.
+`GET /api/gallery?discover=true` adds curated groups and topics. `level`, `topic`,
+`kind` and `control` combine with the existing search parameters. Tasks appear only
+in the editor, not in the gallery or player. To supply tasks, include a root-level
+`miniworlds.json` such as `{"journal":[],"tasks":["Ändere die Farbe."],"tasksDone":{}}`.
+Editor ZIPs preserve the example's own metadata; old catalog fields (`challenges`,
+`trail`, `step`) are ignored and never turned into tasks.
 
 ## Datenbank und Sperren
 

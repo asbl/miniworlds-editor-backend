@@ -164,8 +164,8 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
       await route.fulfill({json:{
         total:params.get('q') ? 0 : 2,
         categories:[],
-        discovery:{groups:[], topics:['grafik'], trails:{'Mein erstes Programm':2}},
-        entries:params.get('q') ? [] : [{title, slug:next ? 'zweites' : 'erstes', tags:['grafik','leicht']}],
+        discovery:{groups:[], topics:['grafik']},
+        entries:params.get('q') ? [] : [{title, slug:next ? 'zweites' : 'erstes', tags:['grafik','leicht'], page_url:'/p/erstes', github_url:'https://github.com/asbl/example'}],
       }});
     });
     await page.goto(base + '/gallery');
@@ -184,8 +184,6 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.getByText('Keine Beispiele gefunden.').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('q'), 'Neue Suche');
     await page.getByRole('button', {name:'Filter zurücksetzen'}).click();
-    await page.getByRole('button', {name:/Mein erstes Programm/}).click();
-    assert.equal(new URL(page.url()).searchParams.get('trail'), 'Mein erstes Programm');
     await page.getByRole('button', {name:'Grafik'}).click();
     assert.equal(new URL(page.url()).searchParams.get('topic'), 'grafik');
     await page.getByRole('combobox', {name:'Niveau'}).selectOption('leicht');
@@ -193,7 +191,9 @@ const base = process.env.MINIWORLDS_TEST_URL || 'http://127.0.0.1:8896';
     await page.getByRole('heading', {name:'Erstes Beispiel'}).waitFor();
     assert.equal(await page.locator('#g-level').inputValue(), 'leicht');
     assert.equal(await page.locator('#g-topic').inputValue(), 'grafik');
-    assert.equal(await page.locator('#g-trail').inputValue(), 'Mein erstes Programm');
+    assert.equal(await page.locator('#g-trail, #g-trails, .gallery-tasks-link').count(), 0);
+    assert.equal(await page.getByText('Code ansehen').count(), 0);
+    assert.equal(await page.getByRole('link', {name:'Auf GitHub ansehen'}).count(), 1);
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors, []);

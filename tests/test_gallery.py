@@ -385,6 +385,117 @@ def test_bulk_from_catalog_idempotent(gclient, gteacher, tmp_path, gsettings):
     assert gclient.post("/api/teacher/gallery-entries/from-catalog-all", json={"mode": "egal"}, headers={"X-CSRF-Token": gteacher}).status_code == 400
 
 
+def test_published_comparison(gapp, gclient, gteacher, gsettings, tmp_path):
+    from app.models import GalleryEntry, Snapshot
+
+    url = make_repo(tmp_path)
+    repo = tmp_path / "exrepo"
+    (repo / "main.py").write_text(
+        "secret = 42\nfor bird in birds:\n    @bird.register()\n    def jump():\n        fly()\n"
+        "class Bird:\n    def jump(self):\n        self.fly()\nprivate = 1\n"
+    )
+    _git(repo, "commit", "-qam", "callbacks")
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    catalog = tmp_path / "catalog.json"
+    gsettings.gallery_catalog_url = catalog.as_uri()
+    endpoint = "/api/teacher/gallery-entries/from-catalog"
+    headers = {"X-CSRF-Token": gteacher}
+    path = "/api/gallery/compare/flappy"
+    sides = {"objects": {"file": "main.py", "symbol": "jump", "decorator": "bird.register"},
+             "classes": {"file": "main.py", "symbol": "jump", "class": "Bird"}}
+    pair = {"id": "flappy", "title": "Flappy", "entries": list(sides), "questions": [
+        {"id": "jump", "prompt": "Wie?", "task": "Spring!", "explanation": "Aufwärts", "sides": sides}]}
+    doc = {"examples": [{"name": name, "title": name, "repo_url": url, "commit": sha,
+                         "category": name + "_first"} for name in sides], "compare": [pair]}
+    catalog.write_text(json.dumps(doc))
+
+    def unavailable():
+        response = gclient.get(path)
+        assert response.status_code == 404
+        assert response.headers["cache-control"] == "no-store"
+
+    for name in sides:
+        unavailable()
+        response = gclient.post(endpoint, json={"name": name}, headers=headers)
+        assert response.status_code == 200, response.text
+    response = gclient.get(path)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    snippets = response.json()["questions"][0]["sides"]
+    assert snippets["objects"]["code"].lstrip().startswith("@bird.register()")
+    assert snippets["classes"]["line"] == 7
+    assert all(text not in response.text for text in ("private", "secret", url))
+    assert gclient.get("/api/gallery/compare/unknown").status_code == 404
+    with gapp.state.SessionLocal() as db:
+        entry = db.query(GalleryEntry).filter_by(slug="classes").one()
+        snapshot = db.get(Snapshot, entry.snapshot_id)
+        for obj, field, invalid in ((entry, "commit_sha", "0" * 40), (entry, "status", "hidden"),
+                                    (snapshot, "active", False), (entry, "catalog_data", {})):
+            previous = getattr(obj, field)
+            setattr(obj, field, invalid)
+            db.commit()
+            unavailable()
+            setattr(obj, field, previous)
+            db.commit()
+        previous = entry.catalog_data
+        entry.catalog_data = {"compare": {path.rsplit("/", 1)[-1]: {"id": path.rsplit("/", 1)[-1], "pins": [], "title": "x"}}}
+        db.commit()
+        unavailable()  # beschädigte gespeicherte Pins -> 404, kein 500
+        entry.catalog_data = previous
+        db.commit()
+
+    def sync(body):
+        catalog.write_text(json.dumps(doc))
+        return gclient.post(endpoint + "-all", json=body, headers=headers)
+
+    sides["objects"]["file"] = "../main.py"
+    assert sync({"preview": True}).status_code == 502
+    del doc["compare"]
+    plan = sync({"preview": True}).json()
+    assert plan["plan"]["classes"]["fields"] == ["compare"]
+    assert sync({"revision": plan["revision"]}).status_code == 200
+    unavailable()
+    sides["objects"]["file"] = "main.py"
+    doc["compare"] = [pair]
+    plan = sync({"preview": True}).json()
+    assert sync({"revision": plan["revision"]}).status_code == 200
+    assert gclient.get(path).status_code == 200
+
+
+def test_learning_data_ignores_catalog_tasks():
+    from app.gallery_import import learning_data
+
+    base = {"kind": "zeichnung", "control": "beide"}
+    assert learning_data(base) == base
+    assert learning_data({**base, "challenges": ["Ändere die Farbe."], "trail": "Los geht’s", "step": 2}) == base
+    assert learning_data(None) == {}
+    with pytest.raises(ValueError):
+        learning_data({"kind": "unbekannt", "control": "maus", "challenges": ["ignoriert"]})
+
+
+def test_compare_anchor_bounds():
+    import ast
+    from app.gallery_compare import excerpt
+
+    anchor = {"file": "main.py", "symbol": "bird"}
+    source = "bird = Actor(); other = 123"
+    assert excerpt(source, ast.parse(source), anchor)["code"] == "bird = Actor()"
+    assert excerpt("bird, other = 1, 2", ast.parse("bird, other = 1, 2"), anchor)["code"] == "bird, other = 1, 2"
+    for source in ("bird = 1\nbird = 2", "def helper():\n    bird = 2", "class Bird:\n    bird = 2"):
+        with pytest.raises(ValueError):
+            excerpt(source, ast.parse(source), anchor)
+
+    # Ein Decorator mit Argumenten und ein Decorator ohne sind derselbe Anker.
+    decorated = "@register('a')\ndef jump():\n    pass\n@register\ndef jump():\n    pass"
+    with pytest.raises(ValueError):  # beide Treffer -> mehrdeutig
+        excerpt(decorated, ast.parse(decorated), {"file": "main.py", "symbol": "jump", "decorator": "register"})
+    single = "@bird.register()\ndef jump():\n    pass"
+    assert excerpt(single, ast.parse(single), {"file": "main.py", "symbol": "jump", "decorator": "bird.register"})["line"] == 1
+    method = "class Bird:\n    @bird.register()\n    def jump(self):\n        pass"
+    snippet = excerpt(method, ast.parse(method), {"file": "main.py", "symbol": "jump", "class": "Bird", "decorator": "bird.register"})
+    assert snippet["line"] == 2 and snippet["code"].startswith("    @bird.register()\n    def jump")
+
+
 def test_catalog_sync_and_learning(gclient, gteacher, gsettings, tmp_path):
     url = make_repo(tmp_path)
     repo = tmp_path / "exrepo"
@@ -415,17 +526,20 @@ def test_catalog_sync_and_learning(gclient, gteacher, gsettings, tmp_path):
     assert len(sync(plan).json()["created"]) == 2
     assert sync(plan).status_code == 409
     found = gclient.get("/api/gallery", params={"discover": True, "level": "leicht", "topic": "grafik",
-                        "kind": "zeichnung", "control": "maus", "trail": "Los geht’s"}).json()
+                        "kind": "zeichnung", "control": "maus", "sort": "title"}).json()
     assert [entry["title"] for entry in found["entries"]] == ["Welt 1", "Welt 2"]
-    assert found["discovery"]["trails"] == {"Los geht’s": 2}
+    assert "trails" not in found["discovery"]
+    assert found["entries"][0]["learning"] == {"kind": "zeichnung", "control": "beide"}
     assert found["discovery"]["topics"] == ["grafik"]
     for filters in ("level=mittel", "topic=rafik", "control=keine", "kind=spiel"):
         assert gclient.get("/api/gallery?" + filters).json()["total"] == 0
     player = gclient.get("/player?public=demo-1").text
-    assert "Weiter: Welt 2" in player and tasks[0] in player
-    assert "← Welt 1" in gclient.get("/player?public=demo-2").text
+    assert "Im Editor öffnen" in player
+    assert "Lernpfad" not in gclient.get("/gallery").text
+    assert "Weiter: Welt 2" not in player and "Los geht’s" not in player
+    assert "challenges" not in player and not any(text in player for text in tasks)
     archive = zipfile.ZipFile(io.BytesIO(gclient.get("/api/public/demo-1/zip").content))
-    assert json.loads(archive.read("miniworlds.json"))["tasks"] == tasks
+    assert "miniworlds.json" not in archive.namelist()  # Katalogaufgaben wandern nicht in den Editor-Export
     assert preview()["plan"]["demo-1"]["action"] == "unchanged"
     eid = found["entries"][0]["id"]
     path = f"/api/teacher/gallery-entries/{eid}"
@@ -435,12 +549,17 @@ def test_catalog_sync_and_learning(gclient, gteacher, gsettings, tmp_path):
     stale = preview()
     assert "title" not in stale["plan"]["demo-1"]["fields"]
     assert stale["plan"]["demo-2"]["fields"] == ["title"]
+    metadata = {"journal": [], "tasks": ["Programmiere eine eigene Figur."], "tasksDone": {}}
+    (repo / "miniworlds.json").write_text(json.dumps(metadata))
+    _git(repo, "add", "miniworlds.json")
     (repo / "main.py").write_text("print(42)\n")
     _git(repo, "commit", "-am", "change")
     publish("Neuer Titel")
     assert sync(stale).status_code == 409
     result = sync(preview()).json()
     assert len(result["updated"]) == 2 and not result["failed"]
+    archive = zipfile.ZipFile(io.BytesIO(gclient.get("/api/public/demo-1/zip").content))
+    assert json.loads(archive.read("miniworlds.json")) == metadata
     assert gclient.get("/api/public/demo-1").json()["save"]["source"] == "print(42)\n"
     first = gclient.get("/api/gallery/demo-1").json()["entry"]
     assert first["title"] == "Mein Titel" and first["featured"]
