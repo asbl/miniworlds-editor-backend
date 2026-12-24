@@ -72,6 +72,29 @@ capabilities in `app/compatibility.json`, so the editor has to be deployed first
 and tokens are never transferred. Configure the backend origin in the editor's `embedOrigins` and CSP
 `frame-ancestors`; configure `EDITOR_URL` and `FRONTEND_ORIGINS` on the backend.
 
+## Classroom plugin
+
+The backend can be installed in a [Classroom](https://github.com/asbl/classroom_core) server's
+plugin marketplace (protocol `classroom.plugin/1`, see `docs/plugins.md` there). Without
+`CLASSROOM_PLUGIN_TOKEN` none of the addresses below exist (404).
+
+| Variable | Meaning |
+|---|---|
+| `CLASSROOM_PLUGIN_TOKEN` | random secret, at least 32 characters (`openssl rand -hex 32`) |
+| `CLASSROOM_PLUGIN_TEACHERS` | `classroom-user=teacher@school.de`, comma separated |
+
+Set both in `backend.env`, restart, then a Classroom admin enters
+`<BASE_URL>/.well-known/classroom-plugin.json` and the token under `/classroom/plugins`.
+
+* **Öffnen** leads pupils to `<BASE_URL>/play`, which redirects to the editor.
+* **Starten** gives a signed-in Classroom teacher a single-use link (60 seconds). A teacher listed
+  in `CLASSROOM_PLUGIN_TEACHERS` arrives signed in on the teacher dashboard; everyone else sees the
+  normal login. Admin accounts can never be reached this way.
+* The status shows only the number of classes and projects.
+
+The token allows the Classroom server to sign in as every listed teacher, so list only accounts
+whose owners use that Classroom, and rotate the token if the Classroom server is compromised.
+
 ## Rate limits and passwords
 
 A whole school often shares one IP address. Only failed attempts are limited per IP (300 unknown

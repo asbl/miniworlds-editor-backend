@@ -20,7 +20,7 @@ from .maintenance import run_maintenance
 from .locking import LockTimeout, async_write_lock, storage_lock
 from .services import cleanup_orphan_snapshots
 from .request_limits import buffer_request
-from .routes import admin_api, api_key_api, auth_api, gallery_api, gallery_entries_api, offer_api, pages, play_api, player_api, share_api, teacher_api
+from .routes import admin_api, api_key_api, auth_api, classroom_plugin_api, gallery_api, gallery_entries_api, offer_api, pages, play_api, player_api, share_api, teacher_api
 from .security import RateLimiter, decrypt_code, encryption_key_check, hash_password
 from .static_assets import static_version
 from .yearly import get_setting, set_setting
@@ -140,6 +140,7 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
     app.state.engine = engine
     app.state.enable_yearly_task = enable_yearly_task
     app.state.rate_limiter = RateLimiter()
+    app.state.classroom_tickets = classroom_plugin_api.TicketStore()
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(pages.router)
@@ -158,6 +159,7 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
     app.include_router(gallery_entries_api.admin_router)
     app.include_router(offer_api.router)
     app.include_router(player_api.router)
+    app.include_router(classroom_plugin_api.router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -214,7 +216,7 @@ def create_app(settings: Settings | None = None, enable_yearly_task: bool = True
                 "public, max-age=31536000, immutable" if static_version() else "no-cache"
             )
         else:
-            response.headers["Cache-Control"] = "no-store" if path.startswith(("/api/", "/teacher", "/play", "/admin")) else "no-cache"
+            response.headers["Cache-Control"] = "no-store" if path.startswith(("/api/", "/teacher", "/play", "/admin", "/plugin", "/.well-known")) else "no-cache"
         if state.settings.cookie_secure:
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
