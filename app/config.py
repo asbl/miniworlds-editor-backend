@@ -33,6 +33,8 @@ class Settings:
     api_key_retention_days: int = 30  # wie lange abgelaufene Schlüssel sichtbar bleiben
     lti_bridge_secret: str = ""  # gemeinsamer Schlüssel mit dem LTI-Dienst (kennt sonst niemand)
     api_key_rate_per_minute: int = 120  # Anfragen je Schlüssel und Minute
+    classroom_plugin_token: str = ""  # Bearer-Token des Classroom-Marketplace; leer = Plugin aus
+    classroom_plugin_teachers: str = ""  # Classroom-Benutzername=E-Mail, kommagetrennt
     gallery_url: str = "https://gallery.miniworlds.opencoding.de"  # öffentliche Galerie-Subdomain
     gallery_host_aliases: str = "gallerie.miniworlds.opencoding.de"  # weitere Hosts, die die Galerie zeigen (kommagetrennt)
     launch_host: str = "miniworlds.opencoding.de"  # Host, auf dem GET / die Launch-Page zeigt
@@ -57,12 +59,27 @@ class Settings:
         hosts.discard("")
         return hosts
 
+    def classroom_teachers(self) -> dict[str, str]:
+        """Classroom-Benutzername -> E-Mail des Lehrerkontos (nur diese werden angemeldet)."""
+        pairs: dict[str, str] = {}
+        for item in self.classroom_plugin_teachers.split(","):
+            if not item.strip():
+                continue
+            user, _, email = (part.strip() for part in item.partition("="))
+            if not user or "@" not in email or user in pairs:
+                raise ValueError("CLASSROOM_PLUGIN_TEACHERS: je Eintrag einmal benutzername=e-mail, kommagetrennt.")
+            pairs[user] = email.lower()
+        return pairs
+
     def validate(self) -> None:
         from urllib.parse import urlsplit
         url = urlsplit(self.editor_url)
         if (url.username or url.password or url.query or url.fragment or not url.hostname
                 or not (url.scheme == "https" or url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"})):
             raise ValueError("EDITOR_URL muss eine HTTPS-Adresse (lokal auch HTTP) ohne Zugangsdaten sein.")
+        if self.classroom_plugin_token and len(self.classroom_plugin_token) < 32:
+            raise ValueError("CLASSROOM_PLUGIN_TOKEN muss mindestens 32 Zeichen haben.")
+        self.classroom_teachers()
         if self.code_readonly_days < 1:
             raise ValueError("CODE_READONLY_DAYS muss mindestens 1 sein.")
         if self.api_key_max_days < 1:
@@ -122,6 +139,8 @@ def load_settings() -> Settings:
         api_key_max_days=int(os.environ.get("API_KEY_MAX_DAYS", "90")),
         api_key_retention_days=int(os.environ.get("API_KEY_RETENTION_DAYS", "30")),
         api_key_rate_per_minute=int(os.environ.get("API_KEY_RATE_PER_MINUTE", "120")),
+        classroom_plugin_token=os.environ.get("CLASSROOM_PLUGIN_TOKEN", "").strip(),
+        classroom_plugin_teachers=os.environ.get("CLASSROOM_PLUGIN_TEACHERS", ""),
         gallery_url=os.environ.get("GALLERY_URL", "https://gallery.miniworlds.opencoding.de"),
         gallery_host_aliases=os.environ.get("GALLERY_HOST_ALIASES", "gallerie.miniworlds.opencoding.de"),
         launch_host=os.environ.get("LAUNCH_HOST", "miniworlds.opencoding.de"),
